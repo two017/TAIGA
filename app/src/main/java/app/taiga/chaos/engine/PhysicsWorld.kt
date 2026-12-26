@@ -35,8 +35,8 @@ sealed interface StepResult {
 
 /**
  * Immutable fixed-step world for the first playable physics slice.
- * Supported contacts: dynamic circles against the top face of static, axis-aligned boxes.
- * Other bodies may free-fly, but unsupported collision pairs are not silently approximated.
+ * Supported contacts: dynamic circle-circle pairs and dynamic circles against the top face
+ * of static, axis-aligned boxes. Unsupported collision pairs are not silently approximated.
  */
 class PhysicsWorld private constructor(
     val tick: Long,
@@ -101,8 +101,10 @@ class PhysicsWorld private constructor(
         }
 
         val contacts = generateContacts(motions)
+        val circleContacts = generateCircleContacts(motions)
         repeat(ruleset.velocityIterations) {
             contacts.forEach { contact -> solveContact(contact, motions) }
+            circleContacts.forEach { contact -> solveCircleContact(contact, motions) }
         }
 
         bodies.forEachIndexed { index, body ->
@@ -124,6 +126,7 @@ class PhysicsWorld private constructor(
         }
 
         applyPositionProjection(contacts, positions)
+        applyCirclePositionProjection(circleContacts, positions)
 
         // Second half-kick. A resting contact intentionally carries the documented -g*dt/2 boundary velocity.
         bodies.forEachIndexed { index, body ->
@@ -189,6 +192,161 @@ class PhysicsWorld private constructor(
             }
         }
         return result.sortedWith(compareBy<PlatformContact> { bodies[it.circleIndex].id }.thenBy { bodies[it.platformIndex].id })
+    }
+
+    /** Dynamic circle-circle contacts are generated in stable body-ID pair order. */
+    private fun generateCircleContacts(motions: List<MutableMotion>): List<CirclePairContact> {
+        val result = mutableListOf<CirclePairContact>()
+        for (aIndex in bodies.indices) {
+            val a = bodies[aIndex]
+            if (a.isStatic) continue
+            val aShape = a.shape as? Shape.Circle ?: continue
+            for (bIndex in aIndex + 1 until bodies.size) {
+                val b = bodies[bIndex]
+                if (b.isStatic) continue
+                val bShape = b.shape as? Shape.Circle ?: continue
+
+                val delta = b.position - a.position
+                val distanceSquared = delta.lengthSquared
+                if (!distanceSquared.isFinite()) throw TickRejected(FailureCode.NON_FINITE_STATE, a.id)
+                val distance = if (distanceSquared == 0.0) 0.0 else sqrt(distanceSquared)
+                val normal = if (distance > 0.0) delta / distance else Vec2(1.0, 0.0)
+                val gap = distance - aShape.radius - bShape.radius
+                if (gap > speculativeMargin(a, b, ruleset)) continue
+
+                val relativeVelocity = Vec2(
+                    motions[bIndex].vx - motions[aIndex].vx,
+                    motions[bIndex].vy - motions[aIndex].vy,
+                )
+                val incomingNormalVelocity = relativeVelocity.dot(normal)
+                val restitution = max(a.material.restitution, b.material.restitution)
+                val friction = sqrt(a.material.friction * b.material.friction)
+                val predictedImpact = gap > 0.0 &&
+                    incomingNormalVelocity < -ruleset.restitutionThreshold &&
+                    gap + incomingNormalVelocity * ruleset.fixedDt <= 0.0
+                val actualContact = gap <= 0.0
+                val target = when {
+                    actualContact && incomingNormalVelocity < -ruleset.restitutionThreshold -> -restitution * incomingNormalVelocity
+                    actualContact -> 0.0
+                    predictedImpact && restitution > 0.0 -> -restitution * incomingNormalVelocity
+                    else -> -gap / ruleset.fixedDt
+                }
+                result += CirclePairContact(
+                    aIndex = aIndex,
+                    bIndex = bIndex,
+                    normal = normal,
+                    gap = gap,
+                    targetNormalVelocity = target,
+                    friction = friction,
+                    frictionEnabled = actualContact || predictedImpact,
+                    radiusA = aShape.radius,
+                    radiusB = bShape.radius,
+                )
+            }
+        }
+        return result.sortedWith(compareBy<CirclePairContact> { bodies[it.aIndex].id }.thenBy { bodies[it.bIndex].id })
+    }
+
+    private fun solveCircleContact(contact: CirclePairContact, motions: MutableList<MutableMotion>) {
+        val a = bodies[contact.aIndex]
+        val b = bodies[contact.bIndex]
+        val motionA = motions[contact.aIndex]
+        val motionB = motions[contact.bIndex]
+        val normal = contact.normal
+        val armA = normal * contact.radiusA
+        val armB = normal * -contact.radiusB
+        val tangent = Vec2(-normal.y, normal.x)
+
+        fun pointVelocity(motion: MutableMotion, arm: Vec2): Vec2 = Vec2(
+            motion.vx - motion.omega * arm.y,
+            motion.vy + motion.omega * arm.x,
+        )
+
+        val relative = pointVelocity(motionB, armB) - pointVelocity(motionA, armA)
+        val normalSpeed = relative.dot(normal)
+        val normalMass = a.inverseMass + b.inverseMass
+        if (normalMass <= 0.0) return
+        val oldNormalImpulse = contact.normalImpulse
+        val proposedNormalImpulse = oldNormalImpulse + (contact.targetNormalVelocity - normalSpeed) / normalMass
+        contact.normalImpulse = max(0.0, proposedNormalImpulse)
+        val normalDelta = contact.normalImpulse - oldNormalImpulse
+        val normalImpulse = normal * normalDelta
+        applyPairImpulse(a, b, motionA, motionB, armA, armB, normalImpulse)
+
+        if (!contact.frictionEnabled || contact.normalImpulse <= 0.0 || contact.friction <= 0.0) return
+        val updatedRelative = pointVelocity(motionB, armB) - pointVelocity(motionA, armA)
+        val tangentSpeed = updatedRelative.dot(tangent)
+        val crossA = armA.x * tangent.y - armA.y * tangent.x
+        val crossB = armB.x * tangent.y - armB.y * tangent.x
+        val tangentMass = a.inverseMass + b.inverseMass +
+            crossA * crossA * a.inverseInertia + crossB * crossB * b.inverseInertia
+        if (tangentMass <= 0.0) return
+        val oldTangentImpulse = contact.tangentImpulse
+        val proposedTangentImpulse = oldTangentImpulse - tangentSpeed / tangentMass
+        val limit = contact.friction * contact.normalImpulse
+        contact.tangentImpulse = proposedTangentImpulse.coerceIn(-limit, limit)
+        val tangentDelta = contact.tangentImpulse - oldTangentImpulse
+        applyPairImpulse(a, b, motionA, motionB, armA, armB, tangent * tangentDelta)
+    }
+
+    private fun applyPairImpulse(
+        a: Body,
+        b: Body,
+        motionA: MutableMotion,
+        motionB: MutableMotion,
+        armA: Vec2,
+        armB: Vec2,
+        impulse: Vec2,
+    ) {
+        motionA.vx -= impulse.x * a.inverseMass
+        motionA.vy -= impulse.y * a.inverseMass
+        motionA.omega -= (armA.x * impulse.y - armA.y * impulse.x) * a.inverseInertia
+        motionB.vx += impulse.x * b.inverseMass
+        motionB.vy += impulse.y * b.inverseMass
+        motionB.omega += (armB.x * impulse.y - armB.y * impulse.x) * b.inverseInertia
+    }
+
+    private fun applyCirclePositionProjection(contacts: List<CirclePairContact>, positions: MutableList<Vec2>) {
+        val correctionByBody = mutableMapOf<Int, Double>()
+        repeat(ruleset.positionIterations) {
+            contacts.forEach { contact ->
+                val a = bodies[contact.aIndex]
+                val b = bodies[contact.bIndex]
+                val aRadius = (a.shape as Shape.Circle).radius
+                val bRadius = (b.shape as Shape.Circle).radius
+                val delta = positions[contact.bIndex] - positions[contact.aIndex]
+                val distanceSquared = delta.lengthSquared
+                val distance = if (distanceSquared <= 0.0) 0.0 else sqrt(distanceSquared)
+                val normal = if (distance > 0.0) delta / distance else contact.normal
+                val penetration = max(0.0, aRadius + bRadius - distance - ruleset.positionSlop)
+                if (penetration <= 0.0) return@forEach
+                val inverseMassSum = a.inverseMass + b.inverseMass
+                if (inverseMassSum <= 0.0) return@forEach
+                val usedA = correctionByBody[a.id] ?: 0.0
+                val usedB = correctionByBody[b.id] ?: 0.0
+                val remainingA = ruleset.maxCorrectionPerBodyPerTick - usedA
+                val remainingB = ruleset.maxCorrectionPerBodyPerTick - usedB
+                if (remainingA <= 0.0 && remainingB <= 0.0) return@forEach
+                val requested = min(penetration, ruleset.maxCorrectionPerContactPerIteration)
+                val correctionA = min(requested * a.inverseMass / inverseMassSum, max(0.0, remainingA))
+                val correctionB = min(requested * b.inverseMass / inverseMassSum, max(0.0, remainingB))
+                positions[contact.aIndex] = positions[contact.aIndex] - normal * correctionA
+                positions[contact.bIndex] = positions[contact.bIndex] + normal * correctionB
+                correctionByBody[a.id] = usedA + correctionA
+                correctionByBody[b.id] = usedB + correctionB
+            }
+        }
+        contacts.forEach { contact ->
+            val a = bodies[contact.aIndex]
+            val b = bodies[contact.bIndex]
+            val radii = (a.shape as Shape.Circle).radius + (b.shape as Shape.Circle).radius
+            val delta = positions[contact.bIndex] - positions[contact.aIndex]
+            val distance = if (delta.lengthSquared <= 0.0) 0.0 else sqrt(delta.lengthSquared)
+            val residual = max(0.0, radii - distance)
+            if (residual > ruleset.maxResidualPenetration) {
+                throw TickRejected(FailureCode.PROJECTION_LIMIT_EXCEEDED, min(a.id, b.id))
+            }
+        }
     }
 
     private fun solveContact(contact: PlatformContact, motions: MutableList<MutableMotion>) {
@@ -274,6 +432,20 @@ class PhysicsWorld private constructor(
 
     private data class MutableMotion(var vx: Double, var vy: Double, var omega: Double)
 
+    private data class CirclePairContact(
+        val aIndex: Int,
+        val bIndex: Int,
+        val normal: Vec2,
+        val gap: Double,
+        val targetNormalVelocity: Double,
+        val friction: Double,
+        val frictionEnabled: Boolean,
+        val radiusA: Double,
+        val radiusB: Double,
+        var normalImpulse: Double = 0.0,
+        var tangentImpulse: Double = 0.0,
+    )
+
     private data class PlatformContact(
         val circleIndex: Int,
         val platformIndex: Int,
@@ -300,7 +472,7 @@ class PhysicsWorld private constructor(
             return displacement(a) + displacement(b) + ruleset.speculativeEpsilon
         }
 
-        /** First collision milestone: dynamic circles and static, axis-aligned rectangular platforms. */
+        /** Dynamic circles may collide with each other and with static axis-aligned box platforms. */
         fun create(scenario: Scenario): PhysicsWorld {
             scenario.bodies.forEach { body ->
                 if (body.isStatic) {

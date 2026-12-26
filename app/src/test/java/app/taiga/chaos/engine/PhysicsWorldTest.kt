@@ -180,6 +180,83 @@ class PhysicsWorldTest {
         assertEquals(first.world.bodies, second.world.bodies)
     }
 
+    private fun circlePairWorld(
+        restitution: Double,
+        massA: Double = 1.0,
+        massB: Double = 1.0,
+        velocityA: Vec2 = Vec2(1.0, 0.0),
+        velocityB: Vec2 = Vec2(-1.0, 0.0),
+        friction: Double = 0.0,
+    ): PhysicsWorld {
+        val material = Material(restitution, friction)
+        val a = Body.dynamic(
+            id = 10,
+            shape = Circle(0.05),
+            material = material,
+            mass = massA,
+            position = Vec2(-0.05, 1.0),
+            velocity = velocityA,
+        )
+        val b = Body.dynamic(
+            id = 20,
+            shape = Circle(0.05),
+            material = material,
+            mass = massB,
+            position = Vec2(0.05, 1.0),
+            velocity = velocityB,
+        )
+        return PhysicsWorld.create(
+            Scenario(
+                schemaVersion = SCENARIO_SCHEMA_VERSION,
+                engineVersion = ChaosRuleset.MVP.engineVersion,
+                bodies = listOf(a, b),
+            ),
+        )
+    }
+
+    @Test
+    fun equalMassHeadOnCircleCollisionExchangesVelocities() {
+        val result = advance(circlePairWorld(restitution = 1.0))
+        val a = result.bodies.first { it.id == 10 }
+        val b = result.bodies.first { it.id == 20 }
+        assertEquals(-1.0, a.velocity.x, 1e-9)
+        assertEquals(1.0, b.velocity.x, 1e-9)
+        assertEquals(-GRAVITY_MAGNITUDE * DT, a.velocity.y, 1e-12)
+        assertEquals(-GRAVITY_MAGNITUDE * DT, b.velocity.y, 1e-12)
+    }
+
+    @Test
+    fun inelasticUnequalMassCircleCollisionConservesLinearMomentum() {
+        val initialMomentum = 1.0 * 1.0 + 3.0 * -1.0
+        val result = advance(
+            circlePairWorld(
+                restitution = 0.0,
+                massA = 1.0,
+                massB = 3.0,
+                velocityA = Vec2(1.0, 0.0),
+                velocityB = Vec2(-1.0, 0.0),
+            ),
+        )
+        val a = result.bodies.first { it.id == 10 }
+        val b = result.bodies.first { it.id == 20 }
+        val finalMomentum = a.mass * a.velocity.x + b.mass * b.velocity.x
+        assertEquals(initialMomentum, finalMomentum, 1e-9)
+        assertEquals(-0.5, a.velocity.x, 1e-9)
+        assertEquals(-0.5, b.velocity.x, 1e-9)
+    }
+
+    @Test
+    fun circlePairReplayIsDeterministic() {
+        var first = circlePairWorld(restitution = 0.7, friction = 0.4)
+        var second = circlePairWorld(restitution = 0.7, friction = 0.4)
+        repeat(120) {
+            first = advance(first)
+            second = advance(second)
+        }
+        assertEquals(first.stateHash(), second.stateHash())
+        assertEquals(first.bodies, second.bodies)
+    }
+
     @Test
     fun differentTicksProduceDifferentCommittedStateHashes() {
         val initial = world()
