@@ -9,6 +9,7 @@ import java.security.MessageDigest
 object StateHash {
     private val SCENARIO_MAGIC = "CHAOS-WORKSHOP-SCENARIO".toByteArray(Charsets.US_ASCII)
     private val STATE_MAGIC = "CHAOS-WORKSHOP-STATE".toByteArray(Charsets.US_ASCII)
+    private val ENERGY_MAGIC = "CHAOS-WORKSHOP-ENERGY-LEDGER".toByteArray(Charsets.US_ASCII)
 
     /** Canonicalizes signed zero and returns the raw IEEE-754 64-bit representation. */
     fun canonicalBits(value: Double): Long {
@@ -49,6 +50,24 @@ object StateHash {
             bytes.toByteArray()
         }
     }
+
+    /** Canonical diagnostic encoding; deliberately separate from the physical state encoding. */
+    fun encodeEnergyLedger(ledger: EnergyLedger): ByteArray = ByteArrayOutputStream().use { bytes ->
+        DataOutputStream(bytes).use { out ->
+            out.write(ENERGY_MAGIC)
+            out.writeInt(1)
+            out.writeLong(ledger.completedTicks)
+            out.writeLong(canonicalBits(ledger.gravityWorkJ))
+            out.writeLong(canonicalBits(ledger.actualContactImpulseDeltaJ))
+            out.writeLong(canonicalBits(ledger.speculativeConstraintDeltaJ))
+            out.writeLong(canonicalBits(ledger.projectionPotentialDeltaJ))
+            out.writeLong(canonicalBits(ledger.actuatorWorkJ))
+            out.writeLong(canonicalBits(ledger.integratorResidualJ))
+        }
+        bytes.toByteArray()
+    }
+
+    fun sha256EnergyLedger(ledger: EnergyLedger): String = sha256Bytes(encodeEnergyLedger(ledger))
 
     fun sha256(scenario: Scenario): String = sha256Bytes(encode(scenario))
 

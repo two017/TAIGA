@@ -571,6 +571,85 @@ class PhysicsWorldTest {
     }
 
     @Test
+    fun energyLedgerAccountsForFreeFlightGravityAndSeparateDiagnosticHash() {
+        val body = Body.dynamic(
+            id = 1, shape = Circle(0.05), material = Material(0.0, 0.0), mass = 1.0,
+            position = Vec2(0.0, 2.0),
+        )
+        val initial = PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(body),
+        ))
+        val next = advance(initial)
+        val ledger = next.energyLedger
+        assertEquals(1L, ledger.completedTicks)
+        assertTrue("Gravity should perform positive work during downward drift", ledger.gravityWorkJ > 0.0)
+        assertEquals(0.0, ledger.actualContactImpulseDeltaJ, 1e-12)
+        assertEquals(0.0, ledger.speculativeConstraintDeltaJ, 1e-12)
+        assertEquals(0.0, ledger.projectionPotentialDeltaJ, 1e-12)
+        assertEquals(0.0, ledger.actuatorWorkJ, 1e-12)
+        assertEquals(0.0, ledger.integratorResidualJ, 1e-12)
+        assertEquals(next.stateHash(), StateHash.sha256State(next.tick, next.bodies, next.ruleset))
+        assertEquals(next.diagnosticHash(), StateHash.sha256EnergyLedger(ledger))
+        assertNotEquals(initial.diagnosticHash(), next.diagnosticHash())
+    }
+
+    @Test
+    fun energyLedgerSeparatesActualAndSpeculativeContactImpulseDeltas() {
+        val actualMaterial = Material(0.3, 0.0)
+        val a = Body.dynamic(
+            id = 1, shape = Circle(0.05), material = actualMaterial, mass = 1.0,
+            position = Vec2(-0.049, 2.0), velocity = Vec2(1.0, 0.0),
+        )
+        val b = Body.dynamic(
+            id = 2, shape = Circle(0.05), material = actualMaterial, mass = 1.0,
+            position = Vec2(0.049, 2.0), velocity = Vec2(-1.0, 0.0),
+        )
+        val actual = advance(PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(a, b),
+        ))).energyLedger
+        assertTrue("Actual inelastic contact should remove kinetic energy", actual.actualContactImpulseDeltaJ < 0.0)
+        assertEquals(0.0, actual.speculativeConstraintDeltaJ, 1e-12)
+
+        val speculativeMaterial = Material(0.0, 0.0)
+        val c = Body.dynamic(
+            id = 3, shape = Circle(0.05), material = speculativeMaterial, mass = 1.0,
+            position = Vec2(-0.0505, 2.0), velocity = Vec2(0.3, 0.0),
+        )
+        val d = Body.dynamic(
+            id = 4, shape = Circle(0.05), material = speculativeMaterial, mass = 1.0,
+            position = Vec2(0.0505, 2.0), velocity = Vec2(-0.3, 0.0),
+        )
+        val speculative = advance(PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(c, d),
+        ))).energyLedger
+        assertEquals(0.0, speculative.actualContactImpulseDeltaJ, 1e-12)
+        assertTrue("Separated speculative constraint should be accounted separately", speculative.speculativeConstraintDeltaJ < 0.0)
+    }
+
+    @Test
+    fun energyLedgerRecordsPotentialChangeFromPositionProjection() {
+        val platform = Body.static(
+            id = 1, shape = Box(1.0, 0.05), material = Material(0.0, 0.0), position = Vec2.ZERO,
+        )
+        val circle = Body.dynamic(
+            id = 2, shape = Circle(0.05), material = Material(0.0, 0.0), mass = 1.0,
+            position = Vec2(0.0, 0.09),
+        )
+        val next = advance(PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(platform, circle),
+        )))
+        assertTrue("Upward projection should increase gravitational potential", next.energyLedger.projectionPotentialDeltaJ > 0.0)
+    }
+
+    @Test
+    fun rejectedTickDoesNotAdvanceEnergyLedger() {
+        val initial = world(initialVelocity = Vec2(0.0, -20.0))
+        val rejected = initial.step()
+        if (rejected is StepResult.Advanced) throw AssertionError("Expected an intentionally invalid test world to fail")
+        assertEquals(0L, (rejected as StepResult.Rejected).world.energyLedger.completedTicks)
+    }
+
+    @Test
     fun differentTicksProduceDifferentCommittedStateHashes() {
         val initial = world()
         val once = advance(initial)
