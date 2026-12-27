@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.taiga.wealth.ContributionCategory
@@ -38,6 +39,7 @@ import app.taiga.wealth.WealthContributionRequest
 import app.taiga.wealth.WealthEconomyPolicy
 import app.taiga.wealth.WealthEntryStatus
 import app.taiga.wealth.WealthEntryType
+import app.taiga.wealth.WealthIdempotency
 import app.taiga.wealth.WealthIdempotencyIndex
 import app.taiga.wealth.WealthPolicyContext
 import app.taiga.wealth.WealthRankingKind
@@ -48,10 +50,13 @@ import app.taiga.wealth.planMatchSettlement
 import app.taiga.wealth.rankPlayersByEarnedWealth
 import app.taiga.wealth.rankPlayersByNetWorth
 import app.taiga.wealth.validateContributionApproval
+import kotlin.math.abs
+
+private const val CHAMPIONSHIP_TITLE_TGC = 500L
 
 /**
  * Provisional local preview policy for UI simulation before authoritative wealthPolicies/{v}
- * and the trusted settlement backend are deployed. Never claims posted ledger authority.
+ * and the trusted settlement backend are deployed.
  */
 private fun provisionalPreviewPolicy(): WealthEconomyPolicy = WealthEconomyPolicy(
     context = WealthPolicyContext(
@@ -76,14 +81,49 @@ private fun provisionalPreviewPolicy(): WealthEconomyPolicy = WealthEconomyPolic
     ),
 )
 
+private data class PreviewLedgerResult(
+    val entries: List<WealthTransaction>,
+    val settledMatches: Int,
+    val skippedMatches: Int,
+    val titlesCredited: Int,
+)
+
+private fun normalizeArchiveMatchForPreview(match: LoggedMatch, index: Int): LoggedMatch {
+    val gameSlot = (GAME_META.keys.indexOf(match.game).coerceAtLeast(0) + 1L)
+    val safeId = if (match.id > 1_000_000L && match.source != RECORD) {
+        match.id
+    } else {
+        gameSlot * 100_000L + abs(match.id).coerceAtMost(90_000L) + (index + 1L)
+    }
+
+    // Built-in Ludo archive rows may populate `scores` (points) without `order`; derive deterministic order.
+    val normalizedOrder = if (
+        match.game == "ludo" &&
+        match.order.size < 2 &&
+        match.scores.size >= 2
+    ) {
+        match.scores.entries
+            .filter { it.key in ORDER }
+            .sortedWith(Comparator { a, b -> val cmp = b.value.compareTo(a.value); if (cmp != 0) cmp else a.key.compareTo(b.key) })
+            .map { it.key }
+    } else {
+        match.order
+    }
+
+    return match.copy(id = safeId, order = normalizedOrder)
+}
+
 private fun buildPreviewLedger(
-    matches: List<LoggedMatch>,
+    archiveMatches: List<LoggedMatch>,
     policy: WealthEconomyPolicy,
-): Pair<List<WealthTransaction>, Int> {
+): PreviewLedgerResult {
     val index = WealthIdempotencyIndex()
     val entries = mutableListOf<WealthTransaction>()
+    var settledMatches = 0
     var skippedMatches = 0
+    var titlesCredited = 0
 
+    // 1. ARYK's explicit permanent leadership asset (separate bucket from earned wealth)
     val leaderCmd = planLeadershipPremiumCommand(policy, requestedBy = "policy-v1-preview")
     if (index.register(leaderCmd.sourceKey)) {
         entries += WealthTransaction(
@@ -101,13 +141,40 @@ private fun buildPreviewLedger(
         )
     }
 
-    matches.distinctBy { it.game to it.id }.forEach { match ->
-        if (match.id <= 0L) {
-            skippedMatches++
-            return@forEach
+    // 2. Confirmed historical championship titles from PROFILES shelves
+    ORDER.forEach { playerId ->
+        val profile = PROFILES[playerId] ?: return@forEach
+        profile.shelves.forEach { shelf ->
+            val slug = shelf.game.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+            shelf.seasons.forEach { season ->
+                val achId = "title-$slug-${season.lowercase().replace(Regex("[^a-z0-9]+"), "")}"
+                val key = WealthIdempotency.achievement(achId, playerId)
+                if (index.register(key)) {
+                    titlesCredited++
+                    entries += WealthTransaction(
+                        transactionId = "ach-$playerId-$achId",
+                        playerId = playerId,
+                        amount = Tgc(CHAMPIONSHIP_TITLE_TGC),
+                        type = WealthEntryType.ACHIEVEMENT,
+                        sourceId = achId,
+                        sourceKey = key,
+                        policyVersion = policy.context.policyVersion,
+                        description = "${shelf.game} Champion ($season)",
+                        createdAt = 2L,
+                        createdBy = "archive-cabinet",
+                        status = WealthEntryStatus.POSTED,
+                    )
+                }
+            }
         }
+    }
+
+    // 3. Built-in historical archive + logged matches
+    archiveMatches.forEachIndexed { rowIdx, rawMatch ->
+        val match = normalizeArchiveMatchForPreview(rawMatch, rowIdx)
         val status = when {
-            match.source == "bloob.io" && match.winner.isBlank() -> MatchVerificationStatus.LIVE_GROWING_EXTERNAL
+            rawMatch.source == RECORD -> MatchVerificationStatus.VERIFIED_IN_APP
+            rawMatch.source == "bloob.io" && rawMatch.winner.isBlank() -> MatchVerificationStatus.LIVE_GROWING_EXTERNAL
             else -> MatchVerificationStatus.PEER_CONFIRMED
         }
         val plan = runCatching {
@@ -116,7 +183,7 @@ private fun buildPreviewLedger(
                     match = match,
                     verificationStatus = status,
                     settlementRevision = 1,
-                    requestedBy = "local-preview",
+                    requestedBy = if (rawMatch.source == RECORD) "archive-record" else "local-preview",
                 ),
                 policy,
             )
@@ -124,9 +191,10 @@ private fun buildPreviewLedger(
 
         if (plan == null || !plan.eligible) {
             skippedMatches++
-            return@forEach
+            return@forEachIndexed
         }
 
+        settledMatches++
         plan.commands.forEachIndexed { idx, cmd ->
             if (index.register(cmd.sourceKey)) {
                 entries += WealthTransaction(
@@ -137,8 +205,8 @@ private fun buildPreviewLedger(
                     sourceId = cmd.sourceId,
                     sourceKey = cmd.sourceKey,
                     policyVersion = cmd.policyVersion,
-                    description = cmd.description,
-                    createdAt = match.at.coerceAtLeast(1L),
+                    description = cmd.description + if (rawMatch.date.isNotBlank()) " (${rawMatch.date})" else "",
+                    createdAt = rawMatch.at.coerceAtLeast(10L + rowIdx),
                     createdBy = cmd.requestedBy,
                     status = WealthEntryStatus.POSTED,
                 )
@@ -146,7 +214,12 @@ private fun buildPreviewLedger(
         }
     }
 
-    return entries to skippedMatches
+    return PreviewLedgerResult(
+        entries = entries,
+        settledMatches = settledMatches,
+        skippedMatches = skippedMatches,
+        titlesCredited = titlesCredited,
+    )
 }
 
 private fun formatTgc(value: Tgc): String = "%,d TGC".format(value.value)
@@ -160,19 +233,21 @@ fun WealthScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val ctx = LocalContext.current
+    val archiveMatches = remember(matches) { fullTaigaArchive(ctx, matches) }
     val policy = remember { provisionalPreviewPolicy() }
     val isAuthoritative = postedLedger.isNotEmpty()
-    val previewPair = remember(matches, isAuthoritative) {
-        if (isAuthoritative) postedLedger to 0 else buildPreviewLedger(matches, policy)
+    val preview = remember(archiveMatches, isAuthoritative) {
+        if (isAuthoritative) PreviewLedgerResult(postedLedger, archiveMatches.size, 0, 0)
+        else buildPreviewLedger(archiveMatches, policy)
     }
-    val ledger = previewPair.first
-    val skippedCount = previewPair.second
+    val ledger = preview.entries
 
     val balances: Map<String, WealthBalance> = remember(ledger) {
         ORDER.associateWith { player -> calculateWealthBalance(player, ledger) }
     }
 
-    var section by remember { mutableIntStateOf(0) } // 0 = Index, 1 = Ledger, 2 = Leadership & Peer Gate
+    var section by remember { mutableIntStateOf(0) } // 0 = Index, 1 = Ledger, 2 = Policy
     var rankingKind by remember { mutableStateOf(WealthRankingKind.NET_WORTH) }
     var selectedPlayer by remember(me) { mutableStateOf(if (me in ORDER) me!! else ORDER.first()) }
     var filterType by remember { mutableStateOf<WealthEntryType?>(null) }
@@ -196,7 +271,7 @@ fun WealthScreen(
             Modifier.fillMaxSize().statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 20.dp)
-                .padding(bottom = 110.dp),
+                .padding(bottom = 140.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 BasicText("TAIGA  /  EREBUS WEALTH", style = geo(700, 9.sp, Orange, tracking = 1.5.sp))
@@ -225,7 +300,7 @@ fun WealthScreen(
                     .padding(12.dp),
             ) {
                 BasicText(
-                    if (isAuthoritative) "AUTHORITATIVE POSTED LEDGER" else "LOCAL PREVIEW SIMULATION · POLICY v1",
+                    if (isAuthoritative) "AUTHORITATIVE POSTED LEDGER" else "ARCHIVE-BACKED PREVIEW · POLICY v1",
                     style = geo(700, 8.sp, Orange, tracking = 1.1.sp),
                 )
                 Spacer(Modifier.height(4.dp))
@@ -233,7 +308,7 @@ fun WealthScreen(
                     if (isAuthoritative) {
                         "Balances reconstructed directly from immutable posted Firestore transactions."
                     } else {
-                        "Trusted settlement backend is not deployed yet. Numbers below preview deterministic payouts from ${matches.size} recorded matches ($skippedCount ineligible/incomplete skipped) without minting live credits."
+                        "Computed deterministically from ${preview.settledMatches} archived/logged matches + ${preview.titlesCredited} championship titles (${preview.skippedMatches} incomplete skipped). Live server minting activates when the Wealth worker deploys."
                     },
                     style = sans(400, 11.sp, ink.copy(alpha = 0.72f), line = 16.sp),
                 )
@@ -319,10 +394,11 @@ fun WealthScreen(
                     Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
                         BasicText("$selectedPlayer  /  BALANCE BREAKDOWN", style = geo(700, 9.sp, Orange, tracking = 1.1.sp))
                         Spacer(Modifier.height(10.dp))
-                        WealthMetricRow("Earned match & contribution wealth", formatTgc(activeBalance.earned), ink)
+                        WealthMetricRow("Earned match & title wealth", formatTgc(activeBalance.earned), ink)
                         WealthMetricRow("Leadership valuation premium", formatTgc(activeBalance.leadershipPremium), ink)
                         WealthMetricRow("Reversals applied", formatTgc(activeBalance.totalReversals), ink)
                         WealthMetricRow("Adjustments", formatTgc(activeBalance.adjustments), ink)
+                        WealthMetricRow("Posted ledger entries", "${activeBalance.postedEntryCount}", ink)
                         Spacer(Modifier.height(8.dp))
                         Box(Modifier.fillMaxWidth().height(1.dp).background(hair))
                         Spacer(Modifier.height(8.dp))
@@ -353,7 +429,7 @@ fun WealthScreen(
                             null to "ALL",
                             WealthEntryType.MATCH_PERFORMANCE to "PERF",
                             WealthEntryType.MATCH_PARTICIPATION to "PART",
-                            WealthEntryType.LEADERSHIP_PREMIUM to "LEADER",
+                            WealthEntryType.ACHIEVEMENT to "TITLES",
                         ).forEach { (t, lbl) ->
                             val active = filterType == t
                             Box(
@@ -375,7 +451,7 @@ fun WealthScreen(
                     if (playerEntries.isEmpty()) {
                         BasicText("No matching ledger entries yet.", style = sans(400, 13.sp, ink.copy(alpha = 0.6f)))
                     } else {
-                        playerEntries.take(40).forEach { tx ->
+                        playerEntries.take(60).forEach { tx ->
                             Column(
                                 Modifier.fillMaxWidth()
                                     .padding(vertical = 4.dp)
@@ -418,7 +494,7 @@ fun WealthScreen(
                                 authorizedMembers = ORDER.toSet(),
                             )
                             "FAILED"
-                        }.getOrElse { "ENFORCED (${it.message})" }
+                        }.getOrElse { "ENFORCED" }
                     }
 
                     Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
@@ -426,6 +502,7 @@ fun WealthScreen(
                         Spacer(Modifier.height(8.dp))
                         WealthMetricRow("Canonical Policy Leader", policy.context.leaderPlayerId, ink)
                         WealthMetricRow("Permanent Leadership Asset", formatTgc(policy.leadershipPremiumTgc), ink)
+                        WealthMetricRow("Championship Title Award", formatTgc(Tgc(CHAMPIONSHIP_TITLE_TGC)), ink)
                         WealthMetricRow("Active Policy Version", "v${policy.context.policyVersion} (prospective)", ink)
                         WealthMetricRow("Ledger Immutability", "Append-only + 1:1 reversals", ink)
                         WealthMetricRow("Self-Approval Guard", selfApprovalCheck, Orange)

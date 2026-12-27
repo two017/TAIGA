@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,18 +26,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.taiga.intelligence.AgentAnalysisReport
 import app.taiga.intelligence.AnalysisMode
 import app.taiga.intelligence.EventStreamProvenance
 import app.taiga.intelligence.IntelligenceAgent
 import app.taiga.intelligence.IntelligenceEventTrigger
-import app.taiga.intelligence.IntelligenceFinding
 import app.taiga.intelligence.IntelligenceTriggerKind
-import app.taiga.intelligence.buildIntelligenceCacheKey
+import app.taiga.intelligence.generateDeterministicAgentBrief
 import app.taiga.intelligence.routeIntelligenceEvent
-import app.taiga.intelligence.validateAgentReport
 import kotlin.math.roundToInt
 
 private data class AgentDescriptor(
@@ -53,15 +52,15 @@ private val DIVISION_AGENTS = listOf(
         agent = IntelligenceAgent.STRATEGIST,
         code = "01",
         title = "THE STRATEGIST",
-        mandate = "Tactical tendencies, recurring decisions, strengths, mistakes and adjustments.",
-        guardrail = "Every factual statement cites match/event IDs; never asserts private intent.",
+        mandate = "Tactical tendencies, discipline dominance, Ludo/Pool efficiency, and target adjustments.",
+        guardrail = "Every statement cites TAIGA match IDs; never asserts private intent.",
         triggerKind = IntelligenceTriggerKind.UNUSUAL_TACTICAL_CHOICE,
     ),
     AgentDescriptor(
         agent = IntelligenceAgent.STATISTICIAN,
         code = "02",
         title = "THE STATISTICIAN",
-        mandate = "Win rates, performance trends, head-to-head comparisons and anomalies.",
+        mandate = "Win rates, streaks, title counts, anomalies, and sample-size verification.",
         guardrail = "Deterministic code computes every number; AI explains without inventing metrics.",
         triggerKind = IntelligenceTriggerKind.STATISTICAL_MILESTONE,
     ),
@@ -69,24 +68,24 @@ private val DIVISION_AGENTS = listOf(
         agent = IntelligenceAgent.PSYCHOLOGIST,
         code = "03",
         title = "THE PSYCHOLOGIST",
-        mandate = "Observable consistency, decision shifts in defined situations, and recovery patterns.",
-        guardrail = "Requires >= 5 observations. Strictly zero clinical diagnoses or hidden-mental-state claims.",
+        mandate = "Observable post-loss bounce-back rate and early-vs-late form stability.",
+        guardrail = "Strictly observable behavioral patterns; zero clinical diagnoses or hidden-state claims.",
         triggerKind = IntelligenceTriggerKind.REPEATED_BEHAVIORAL_PATTERN,
     ),
     AgentDescriptor(
         agent = IntelligenceAgent.SCOUT,
         code = "04",
         title = "THE SCOUT",
-        mandate = "Opponent comparisons, game-specific skill gaps, and emerging strengths.",
-        guardrail = "Uses only authorised TAIGA records; any speculation is explicitly tagged.",
+        mandate = "Head-to-head rival ledger, toughest opponent flags, and exploitable matchup gaps.",
+        guardrail = "Uses only authorised TAIGA match records.",
         triggerKind = IntelligenceTriggerKind.MATCHUP_QUERY,
     ),
     AgentDescriptor(
         agent = IntelligenceAgent.FORECASTER,
         code = "05",
         title = "THE FORECASTER",
-        mandate = "Probability projections, uncertainty ranges, and Brier calibration tracking.",
-        guardrail = "Forecasts are frozen before outcomes resolve; low sample sizes disclosed.",
+        mandate = "Next-match win probabilities per rival with explicit uncertainty bands.",
+        guardrail = "Laplace-smoothed empirical baseline; lock forecasts in Signal Room 2.0 for Brier scoring.",
         triggerKind = IntelligenceTriggerKind.FORECAST_CHECKPOINT,
     ),
 )
@@ -99,26 +98,34 @@ fun IntelligenceDivisionScreen(
 ) {
     BackHandler(onBack = onBack)
 
-    var selectedPlayer by remember(me) { mutableStateOf(if (me in ORDER) me!! else ORDER.first()) }
-    var selectedAgent by remember { mutableStateOf(IntelligenceAgent.STATISTICIAN) }
+    val ctx = LocalContext.current
+    val archiveMatches = remember(matches) { fullTaigaArchive(ctx, matches) }
 
-    val memberReport = remember(selectedPlayer, matches) { analyzeMember(selectedPlayer, matches) }
-    val playerMatchIds = remember(selectedPlayer, matches) {
-        matches.filter { m ->
-            selectedPlayer in m.scores.keys || selectedPlayer in m.order || m.winner.contains(selectedPlayer)
-        }.map { "${it.game}:${it.id}" }.distinct()
+    var selectedPlayer by remember(me) { mutableStateOf(if (me in ORDER) me!! else ORDER.first()) }
+    var selectedAgent by remember { mutableStateOf(IntelligenceAgent.STRATEGIST) }
+    var jobFeedback by remember { mutableStateOf<String?>(null) }
+    var cloudFindings by remember { mutableStateOf<List<CloudIntelligenceFinding>>(emptyList()) }
+
+    DisposableEffect(selectedPlayer) {
+        val stop = ErebusCloud.listenIntelligenceFindings(ctx, selectedPlayer) { cloudFindings = it }
+        onDispose { stop() }
+    }
+
+    val memberReport = remember(selectedPlayer, archiveMatches) { analyzeMember(selectedPlayer, archiveMatches) }
+    val brief = remember(selectedPlayer, selectedAgent, archiveMatches) {
+        generateDeterministicAgentBrief(selectedAgent, selectedPlayer, archiveMatches)
     }
 
     val descriptor = DIVISION_AGENTS.first { it.agent == selectedAgent }
-    val routingPreview = remember(selectedPlayer, selectedAgent, memberReport.appearances, playerMatchIds) {
+    val routingPreview = remember(selectedPlayer, selectedAgent, memberReport.appearances, brief) {
         routeIntelligenceEvent(
             trigger = IntelligenceEventTrigger(
-                eventId = playerMatchIds.firstOrNull() ?: "history-snapshot",
+                eventId = brief?.report?.matchId ?: "archive-snapshot",
                 subjectPlayerId = selectedPlayer,
-                matchId = playerMatchIds.firstOrNull(),
+                matchId = brief?.report?.matchId,
                 gameKey = memberReport.strongestGame?.gameKey ?: "ludo",
                 kind = descriptor.triggerKind,
-                requestedMode = AnalysisMode.LIVE_COMMENTARY,
+                requestedMode = AnalysisMode.HISTORICAL_SUMMARY,
                 streamProvenance = EventStreamProvenance.MANUAL_LOG,
                 observationCount = memberReport.appearances,
                 analysisKey = "dossier-${selectedAgent.wireName}",
@@ -127,64 +134,8 @@ fun IntelligenceDivisionScreen(
         )
     }
 
-    val deterministicBrief = remember(selectedPlayer, selectedAgent, memberReport, playerMatchIds) {
-        val evidence = playerMatchIds.take(5)
-        if (evidence.isEmpty()) null
-        else {
-            val ratePct = memberReport.resultRate?.let { "${(it * 100f).roundToInt()}%" } ?: "N/A"
-            val best = memberReport.strongestGame
-            val weakest = memberReport.games.filter { it.decisiveResults >= 2 && it.resultRate != null }
-                .minByOrNull { it.resultRate ?: 1f }
-
-            val claim = when (selectedAgent) {
-                IntelligenceAgent.STATISTICIAN ->
-                    "$selectedPlayer holds a $ratePct normalized result rate across ${memberReport.decisiveResults} decisive results (${memberReport.wins}W-${memberReport.draws}D-${memberReport.losses}L)."
-                IntelligenceAgent.STRATEGIST ->
-                    if (best != null) "Strongest recorded efficiency appears in ${best.gameName} (${((best.resultRate ?: 0f) * 100f).roundToInt()}% over ${best.decisiveResults} results)."
-                    else "Insufficient decisive match volume (${memberReport.decisiveResults}) to isolate a dominant discipline yet."
-                IntelligenceAgent.PSYCHOLOGIST ->
-                    "Observed recent dated form trace spans ${memberReport.recentDatedForm.size} decisive dated records; pattern inference remains strictly bounded to logged outcomes."
-                IntelligenceAgent.SCOUT ->
-                    if (best != null && weakest != null && best.gameKey != weakest.gameKey)
-                        "Recorded gap between strongest discipline (${best.gameName}) and weakest (${weakest.gameName}, ${((weakest.resultRate ?: 0f) * 100f).roundToInt()}%)."
-                    else "Cross-game comparison requires >= 2 decisive results in at least two distinct games."
-                IntelligenceAgent.FORECASTER ->
-                    "Baseline empirical win-equivalent rate is $ratePct across ${memberReport.decisiveResults} results; treat projections as high-uncertainty until sample size grows."
-            }
-
-            val report = AgentAnalysisReport(
-                agent = selectedAgent,
-                subjectPlayerId = selectedPlayer,
-                matchId = evidence.first(),
-                summary = claim,
-                findings = listOf(
-                    IntelligenceFinding(
-                        claim = claim,
-                        evidenceIds = evidence,
-                        confidence = if (memberReport.decisiveResults >= 10) 0.78 else 0.45,
-                        observationCount = memberReport.appearances.coerceAtLeast(1),
-                        gameKey = best?.gameKey,
-                    ),
-                ),
-                limitations = buildList {
-                    add("Deterministic local brief only — server-mediated LLM analyst pipeline not yet deployed.")
-                    if (memberReport.appearances < 5) add("Low sample size (${memberReport.appearances} appearances).")
-                },
-                generatedAt = 1L,
-                modelVersion = "deterministic-stats-v1",
-            )
-            val validation = validateAgentReport(report, evidence.toSet(), ORDER.toSet())
-            val cacheKey = buildIntelligenceCacheKey(
-                subjectPlayerId = selectedPlayer,
-                sourceRecordIds = evidence,
-                agent = selectedAgent,
-                task = "dossier-brief",
-                promptVersion = "v1",
-                schemaVersion = "v1",
-                modelVersion = "deterministic-stats-v1",
-            )
-            Triple(report, validation, cacheKey)
-        }
+    val liveCloudForAgent = remember(cloudFindings, selectedAgent) {
+        cloudFindings.firstOrNull { it.agent.equals(selectedAgent.wireName, ignoreCase = true) }
     }
 
     val bg = SheetBg
@@ -196,7 +147,7 @@ fun IntelligenceDivisionScreen(
             Modifier.fillMaxSize().statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 20.dp)
-                .padding(bottom = 110.dp),
+                .padding(bottom = 140.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 BasicText("TAIGA  /  INTELLIGENCE DIVISION", style = geo(700, 9.sp, Orange, tracking = 1.5.sp))
@@ -212,7 +163,7 @@ fun IntelligenceDivisionScreen(
             BasicText("INTELLIGENCE", style = sans(900, 39.sp, ink, tracking = (-2.0).sp, line = 37.sp))
             Spacer(Modifier.height(8.dp))
             BasicText(
-                "Shared deterministic stats infrastructure + five selective analysts. Zero API keys in the APK; every claim must resolve to TAIGA match evidence.",
+                "Backed by ${archiveMatches.size} archived & logged TAIGA matches. Select any player and specialist below for instant evidence-cited reports or queue a live backend LLM brief.",
                 style = sans(400, 12.sp, ink.copy(alpha = 0.72f), line = 18.sp),
             )
 
@@ -225,7 +176,7 @@ fun IntelligenceDivisionScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (active) Orange else ink.copy(alpha = 0.045f))
                             .border(1.dp, if (active) Orange else hair, RoundedCornerShape(8.dp))
-                            .press("intel-player-$p") { selectedPlayer = p }
+                            .press("intel-player-$p") { selectedPlayer = p; jobFeedback = null }
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -245,63 +196,157 @@ fun IntelligenceDivisionScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (active) Orange.copy(alpha = 0.13f) else ink.copy(alpha = 0.03f))
                         .border(1.dp, if (active) Orange else hair, RoundedCornerShape(10.dp))
-                        .press("intel-agent-${item.agent.wireName}") { selectedAgent = item.agent }
+                        .press("intel-agent-${item.agent.wireName}") { selectedAgent = item.agent; jobFeedback = null }
                         .padding(12.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         BasicText("${item.code}  ·  ${item.title}", style = geo(700, 9.sp, if (active) Orange else ink, tracking = 1.sp))
                         BasicText(
-                            if (active) "ACTIVE" else "SELECT",
+                            if (active) "ACTIVE" else "OPEN",
                             style = geo(700, 8.sp, if (active) Orange else ink.copy(alpha = 0.45f), tracking = 0.8.sp),
                         )
                     }
                     Spacer(Modifier.height(4.dp))
                     BasicText(item.mandate, style = sans(400, 12.sp, ink.copy(alpha = 0.80f), line = 17.sp))
-                    if (active) {
-                        Spacer(Modifier.height(4.dp))
-                        BasicText("Guardrail: ${item.guardrail}", style = sans(500, 11.sp, Orange, line = 15.sp))
-                    }
                 }
             }
 
             Spacer(Modifier.height(16.dp))
-            Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
-                BasicText("SELECTIVE ROUTER & CONTRACT CHECK", style = geo(700, 9.sp, Orange, tracking = 1.1.sp))
-                Spacer(Modifier.height(8.dp))
-                val job = routingPreview.jobs.firstOrNull()
-                BasicText(
-                    if (job != null) "Routed: ${job.agent.wireName.uppercase()} (${job.mode.name})"
-                    else "Not Dispatched (Blocked by Policy Gate)",
-                    style = sans(800, 15.sp, ink),
-                )
-                routingPreview.skippedReasons.forEach { reason ->
-                    Spacer(Modifier.height(4.dp))
-                    BasicText("• $reason", style = sans(400, 11.sp, ink.copy(alpha = 0.72f), line = 16.sp))
-                }
-                Spacer(Modifier.height(10.dp))
-                if (deterministicBrief != null) {
-                    val (report, validation, cacheKey) = deterministicBrief
-                    BasicText("EVIDENCE-BACKED BRIEF (${validation.status.name})", style = geo(700, 8.sp, Orange, tracking = 1.sp))
-                    Spacer(Modifier.height(4.dp))
-                    BasicText(report.summary, style = sans(500, 13.sp, ink, line = 19.sp))
-                    Spacer(Modifier.height(6.dp))
-                    BasicText(
-                        "Evidence IDs: ${report.findings.first().evidenceIds.joinToString(", ")}",
-                        style = geo(600, 8.sp, ink.copy(alpha = 0.6f), tracking = 0.4.sp),
-                    )
-                    BasicText(
-                        "Cache SHA-256: ${cacheKey.take(16)}…",
-                        style = geo(600, 8.sp, ink.copy(alpha = 0.5f), tracking = 0.4.sp),
-                    )
-                    report.limitations.forEach { lim ->
-                        Spacer(Modifier.height(3.dp))
-                        BasicText("Limitation: $lim", style = sans(400, 11.sp, ink.copy(alpha = 0.6f), line = 15.sp))
+            Column(Modifier.fillMaxWidth().border(1.5.dp, Orange, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    BasicText("${descriptor.code} · ${descriptor.title} / $selectedPlayer", style = geo(700, 9.sp, Orange, tracking = 1.sp))
+                    if (brief != null) {
+                        BasicText(brief.validation.status.name, style = geo(700, 8.sp, ink, tracking = 0.8.sp))
                     }
-                } else {
+                }
+
+                if (brief != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ink.copy(alpha = 0.06f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(brief.headlineMetricLabel, style = geo(700, 8.sp, ink.copy(alpha = 0.65f), tracking = 0.9.sp))
+                        BasicText(brief.headlineMetricValue, style = sans(900, 22.sp, Orange, tracking = (-0.6).sp))
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    BasicText(brief.report.summary, style = sans(600, 13.sp, ink, line = 19.sp))
+
+                    Spacer(Modifier.height(12.dp))
+                    BasicText("EVIDENCE-BACKED FINDINGS", style = geo(700, 8.sp, ink.copy(alpha = 0.6f), tracking = 1.sp))
+                    Spacer(Modifier.height(6.dp))
+                    brief.report.findings.forEachIndexed { idx, f ->
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .border(1.dp, hair, RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                BasicText("FINDING 0${idx + 1}", style = geo(700, 7.5.sp, Orange, tracking = 0.8.sp))
+                                BasicText("CONF ${(f.confidence * 100.0).roundToInt()}% · N=${f.observationCount}", style = geo(600, 7.5.sp, ink.copy(alpha = 0.55f)))
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            BasicText(f.claim, style = sans(500, 12.sp, ink, line = 17.sp))
+                            Spacer(Modifier.height(4.dp))
+                            BasicText(
+                                "Evidence: ${f.evidenceIds.joinToString(", ")}",
+                                style = geo(600, 7.sp, ink.copy(alpha = 0.52f), tracking = 0.3.sp),
+                            )
+                        }
+                    }
+
+                    if (selectedAgent == IntelligenceAgent.SCOUT || selectedAgent == IntelligenceAgent.FORECASTER) {
+                        Spacer(Modifier.height(10.dp))
+                        BasicText("HEAD-TO-HEAD & WIN PROJECTION TABLE", style = geo(700, 8.sp, ink.copy(alpha = 0.6f), tracking = 1.sp))
+                        Spacer(Modifier.height(6.dp))
+                        brief.rivalMatchups.forEach { m ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicText("vs ${m.opponentId} (${m.winsAhead}W-${m.lossesBehind}L-${m.ties}T)", style = sans(700, 12.sp, ink))
+                                BasicText(
+                                    "${(m.nextMatchWinProb * 100.0).roundToInt()}% ±${(m.uncertaintyMargin * 100.0).roundToInt()}%",
+                                    style = geo(700, 9.sp, Orange, tracking = 0.5.sp),
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
                     BasicText(
-                        "No attributed match evidence for $selectedPlayer yet. Log and verify matches to populate this analyst brief.",
+                        "Guardrail: ${descriptor.guardrail}",
+                        style = sans(500, 11.sp, Orange, line = 15.sp),
+                    )
+                    brief.report.limitations.forEach { lim ->
+                        Spacer(Modifier.height(3.dp))
+                        BasicText("• $lim", style = sans(400, 10.sp, ink.copy(alpha = 0.6f), line = 14.sp))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val job = routingPreview.jobs.firstOrNull()
+                    BasicText(
+                        "Router: ${job?.agent?.wireName?.uppercase() ?: "GATED"} · Cache SHA-256: ${brief.cacheKey.take(14)}…",
+                        style = geo(600, 7.sp, ink.copy(alpha = 0.48f), tracking = 0.3.sp),
+                    )
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                    BasicText(
+                        "No attributed archive or logged matches found for $selectedPlayer yet.",
                         style = sans(400, 12.sp, ink.copy(alpha = 0.65f), line = 17.sp),
                     )
+                }
+
+                // Live backend LLM analyst request (uses server-side GEMINI_API_KEY / ANTHROPIC_API_KEY worker)
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(ink)
+                        .press("intel-queue-ai") {
+                            val requester = me?.takeIf { it in ORDER }
+                            if (requester == null) {
+                                jobFeedback = "Claim your TAIGA name on the Home tab to request live cloud AI analysis."
+                            } else {
+                                jobFeedback = "Queuing ${descriptor.title} job to Firestore..."
+                                ErebusCloud.requestIntelligenceJob(
+                                    ctx = ctx,
+                                    requestedBy = requester,
+                                    subjectPlayerId = selectedPlayer,
+                                    matchId = brief?.report?.matchId ?: "archive-snapshot",
+                                    agent = selectedAgent,
+                                ) { err ->
+                                    jobFeedback = err ?: "Queued for live AI worker (${selectedAgent.wireName}). Result will appear below once processed."
+                                }
+                            }
+                        }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText("REQUEST LIVE AI DEEP BRIEF (CLOUD WORKER)  →", style = geo(700, 8.sp, bg, tracking = 0.8.sp))
+                }
+                jobFeedback?.let { msg ->
+                    Spacer(Modifier.height(6.dp))
+                    BasicText(msg, style = sans(500, 11.sp, Orange, line = 15.sp))
+                }
+
+                if (liveCloudForAgent != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Column(Modifier.fillMaxWidth().background(Orange.copy(alpha = 0.10f)).border(1.dp, Orange, RoundedCornerShape(9.dp)).padding(11.dp)) {
+                        BasicText("LIVE CLOUD AI FINDING · ${liveCloudForAgent.modelVersion.uppercase()}", style = geo(700, 7.5.sp, Orange, tracking = 0.9.sp))
+                        Spacer(Modifier.height(4.dp))
+                        BasicText(liveCloudForAgent.summary, style = sans(600, 12.sp, ink, line = 17.sp))
+                        liveCloudForAgent.claims.forEach { c ->
+                            Spacer(Modifier.height(3.dp))
+                            BasicText("• $c", style = sans(400, 11.sp, ink.copy(alpha = 0.85f), line = 16.sp))
+                        }
+                    }
                 }
             }
 
