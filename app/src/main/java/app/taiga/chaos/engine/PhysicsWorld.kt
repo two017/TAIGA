@@ -42,15 +42,21 @@ class PhysicsWorld private constructor(
     bodies: List<Body>,
     val ruleset: ChaosRuleset,
     val status: WorldStatus,
+    val energyLedger: EnergyLedger = EnergyLedger.ZERO,
 ) {
     val bodies: List<Body> = bodies.sortedBy { it.id }.toList()
 
     init {
         require(tick >= 0L)
         require(this.bodies.map { it.id }.distinct().size == this.bodies.size) { "Body IDs must be unique" }
+        require(energyLedger.completedTicks == tick) { "Energy ledger tick count must match world tick" }
     }
 
+    /** Physics-only hash deliberately excludes cumulative diagnostic accounting. */
     fun stateHash(): String = StateHash.sha256State(tick, bodies, ruleset)
+
+    /** Separate hash for cumulative diagnostics; it cannot alter the physical state hash. */
+    fun diagnosticHash(): String = StateHash.sha256EnergyLedger(energyLedger)
 
     /** A failed world is terminal: subsequent calls return the same failure and state. */
     fun step(): StepResult {
@@ -68,7 +74,7 @@ class PhysicsWorld private constructor(
                 lastCommittedStateHash = stateHash(),
             )
             StepResult.Rejected(
-                PhysicsWorld(tick, bodies, ruleset, WorldStatus.Failed(terminal)),
+                PhysicsWorld(tick, bodies, ruleset, WorldStatus.Failed(terminal), energyLedger),
                 terminal,
             )
         } catch (_: IllegalArgumentException) {
@@ -80,7 +86,7 @@ class PhysicsWorld private constructor(
                 lastCommittedStateHash = stateHash(),
             )
             StepResult.Rejected(
-                PhysicsWorld(tick, bodies, ruleset, WorldStatus.Failed(terminal)),
+                PhysicsWorld(tick, bodies, ruleset, WorldStatus.Failed(terminal), energyLedger),
                 terminal,
             )
         }
@@ -88,6 +94,8 @@ class PhysicsWorld private constructor(
 
     private fun stepAccepted(): PhysicsWorld {
         val motions = bodies.map { MutableMotion(it.velocity.x, it.velocity.y, it.angularVelocity) }.toMutableList()
+        val initialKineticEnergy = kineticEnergy(motions)
+        val tickEnergy = TickEnergyDelta()
         val halfGravity = -0.5 * ruleset.gravityMagnitude * ruleset.fixedDt
 
         // First half-kick. Validate before collision generation so unsupported states fail atomically.
@@ -103,9 +111,21 @@ class PhysicsWorld private constructor(
         val circleContacts = generateCircleContacts(motions)
         val boxPairContacts = generateBoxPairContacts(motions)
         repeat(ruleset.velocityIterations) {
-            contacts.forEach { contact -> solveContact(contact, motions) }
-            circleContacts.forEach { contact -> solveCircleContact(contact, motions) }
-            boxPairContacts.forEach { contact -> solveBoxPairContact(contact, motions) }
+            contacts.forEach { contact ->
+                measureContactEnergy(contact.boxIndex, contact.circleIndex, contact.gap <= 0.0, motions, tickEnergy) {
+                    solveContact(contact, motions)
+                }
+            }
+            circleContacts.forEach { contact ->
+                measureContactEnergy(contact.aIndex, contact.bIndex, contact.gap <= 0.0, motions, tickEnergy) {
+                    solveCircleContact(contact, motions)
+                }
+            }
+            boxPairContacts.forEach { contact ->
+                measureContactEnergy(contact.aIndex, contact.bIndex, contact.gap <= 0.0, motions, tickEnergy) {
+                    solveBoxPairContact(contact, motions)
+                }
+            }
         }
 
         bodies.forEachIndexed { index, body ->
@@ -126,9 +146,13 @@ class PhysicsWorld private constructor(
             }
         }
 
+        val driftPositions = positions.toList()
+        tickEnergy.gravityWorkJ = gravityWorkFromDrift(driftPositions)
+
         applyBoxPositionProjection(contacts, positions, rotations)
         applyCirclePositionProjection(circleContacts, positions)
         applyBoxPairPositionProjection(boxPairContacts, positions, rotations)
+        tickEnergy.projectionPotentialDeltaJ = projectionPotentialDelta(driftPositions, positions)
 
         // Second half-kick. A resting contact intentionally carries the documented -g*dt/2 boundary velocity.
         bodies.forEachIndexed { index, body ->
@@ -147,7 +171,12 @@ class PhysicsWorld private constructor(
                 angularVelocity = motions[index].omega,
             )
         }
-        return PhysicsWorld(tick + 1L, committed, ruleset, WorldStatus.Running)
+        val finalKineticEnergy = kineticEnergy(motions)
+        tickEnergy.integratorResidualJ =
+            (finalKineticEnergy - initialKineticEnergy) - tickEnergy.gravityWorkJ -
+                tickEnergy.actualContactImpulseDeltaJ - tickEnergy.speculativeConstraintDeltaJ
+        val committedLedger = energyLedger.addTick(tickEnergy)
+        return PhysicsWorld(tick + 1L, committed, ruleset, WorldStatus.Running, committedLedger)
     }
 
     /** Dynamic circles contact static or dynamic oriented rectangles, including faces and corners. */
@@ -723,6 +752,78 @@ class PhysicsWorld private constructor(
         if (abs(motion.omega * ruleset.fixedDt) > ruleset.maxAngularDisplacement) {
             throw TickRejected(FailureCode.ANGULAR_DISPLACEMENT_EXCEEDED, bodyId)
         }
+    }
+
+    private fun kineticEnergy(motions: List<MutableMotion>): Double {
+        var total = 0.0
+        bodies.forEachIndexed { index, body ->
+            if (!body.isStatic) {
+                val motion = motions[index]
+                total += 0.5 * body.mass * (motion.vx * motion.vx + motion.vy * motion.vy)
+                total += 0.5 * body.inertia * motion.omega * motion.omega
+            }
+        }
+        if (!total.isFinite()) throw TickRejected(FailureCode.NON_FINITE_STATE, null)
+        return total
+    }
+
+    private fun pairKineticEnergy(aIndex: Int, bIndex: Int, motions: List<MutableMotion>): Double {
+        fun bodyEnergy(index: Int): Double {
+            val body = bodies[index]
+            if (body.isStatic) return 0.0
+            val motion = motions[index]
+            return 0.5 * body.mass * (motion.vx * motion.vx + motion.vy * motion.vy) +
+                0.5 * body.inertia * motion.omega * motion.omega
+        }
+        val result = bodyEnergy(aIndex) + bodyEnergy(bIndex)
+        if (!result.isFinite()) throw TickRejected(FailureCode.NON_FINITE_STATE, null)
+        return result
+    }
+
+    private inline fun measureContactEnergy(
+        aIndex: Int,
+        bIndex: Int,
+        actualContact: Boolean,
+        motions: List<MutableMotion>,
+        tickEnergy: TickEnergyDelta,
+        solve: () -> Unit,
+    ) {
+        val before = pairKineticEnergy(aIndex, bIndex, motions)
+        solve()
+        val delta = pairKineticEnergy(aIndex, bIndex, motions) - before
+        if (!delta.isFinite()) throw TickRejected(FailureCode.NON_FINITE_STATE, null)
+        if (actualContact) tickEnergy.actualContactImpulseDeltaJ += delta
+        else tickEnergy.speculativeConstraintDeltaJ += delta
+        if (!tickEnergy.actualContactImpulseDeltaJ.isFinite() || !tickEnergy.speculativeConstraintDeltaJ.isFinite()) {
+            throw TickRejected(FailureCode.NON_FINITE_STATE, null)
+        }
+    }
+
+    private fun gravityWorkFromDrift(driftPositions: List<Vec2>): Double {
+        var work = 0.0
+        bodies.forEachIndexed { index, body ->
+            if (!body.isStatic) {
+                val dy = driftPositions[index].y - body.position.y
+                work -= body.mass * ruleset.gravityMagnitude * dy
+            }
+        }
+        if (!work.isFinite()) throw TickRejected(FailureCode.NON_FINITE_STATE, null)
+        return work
+    }
+
+    private fun projectionPotentialDelta(
+        driftPositions: List<Vec2>,
+        projectedPositions: List<Vec2>,
+    ): Double {
+        var delta = 0.0
+        bodies.forEachIndexed { index, body ->
+            if (!body.isStatic) {
+                delta += body.mass * ruleset.gravityMagnitude *
+                    (projectedPositions[index].y - driftPositions[index].y)
+            }
+        }
+        if (!delta.isFinite()) throw TickRejected(FailureCode.NON_FINITE_STATE, null)
+        return delta
     }
 
     private data class MutableMotion(var vx: Double, var vy: Double, var omega: Double)
