@@ -491,21 +491,83 @@ class PhysicsWorldTest {
     }
 
     @Test
-    fun mixedDynamicCircleAndBoxShapesAreRejectedExplicitly() {
-        val material = Material(0.0, 0.0)
-        val circle = Body.dynamic(1, Circle(0.05), material, 1.0, position = Vec2(-1.0, 2.0))
-        val box = Body.dynamic(2, Box(0.05, 0.05), material, 1.0, position = Vec2(1.0, 2.0))
-        val scenario = Scenario(
-            SCENARIO_SCHEMA_VERSION,
-            ChaosRuleset.MVP.engineVersion,
-            bodies = listOf(circle, box),
+    fun dynamicCircleTransfersVelocityToDynamicBoxInElasticSideCollision() {
+        val material = Material(1.0, 0.0)
+        val circle = Body.dynamic(
+            id = 10, shape = Circle(0.05), material = material, mass = 1.0,
+            position = Vec2(-0.10, 2.0), velocity = Vec2(1.0, 0.0),
         )
-        try {
-            PhysicsWorld.create(scenario)
-            throw AssertionError("Mixed dynamic collision families must be rejected, not ignored")
-        } catch (expected: IllegalArgumentException) {
-            assertTrue(expected.message.orEmpty().contains("cannot mix dynamic circles and dynamic boxes"))
+        val box = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(0.0, 2.0),
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(box, circle)),
+        ))
+        assertEquals(0.0, next.bodies.first { it.id == 10 }.velocity.x, 1e-9)
+        assertEquals(1.0, next.bodies.first { it.id == 20 }.velocity.x, 1e-9)
+    }
+
+    @Test
+    fun offCentreDynamicCircleBoxFrictionTransfersAngularVelocityToBothBodies() {
+        val material = Material(0.8, 0.8)
+        val circle = Body.dynamic(
+            id = 10, shape = Circle(0.05), material = material, mass = 1.0,
+            position = Vec2(-0.10, 0.03), velocity = Vec2(1.0, 1.0),
+        )
+        val box = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2.ZERO,
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(circle, box)),
+        ))
+        assertTrue(abs(next.bodies.first { it.id == 10 }.angularVelocity) > 0.0)
+        assertTrue(abs(next.bodies.first { it.id == 20 }.angularVelocity) > 0.0)
+    }
+
+    @Test
+    fun overlappingDynamicCircleBoxPairIsSeparatedByMassWeightedProjection() {
+        val material = Material(0.0, 0.0)
+        val circle = Body.dynamic(
+            id = 10, shape = Circle(0.05), material = material, mass = 1.0,
+            position = Vec2(-0.095, 2.0),
+        )
+        val box = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2.ZERO + Vec2(0.0, 2.0),
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(circle, box)),
+        ))
+        val circlePosition = next.bodies.first { it.id == 10 }.position.x
+        val boxPosition = next.bodies.first { it.id == 20 }.position.x
+        assertTrue("Projection should separate both dynamic bodies", boxPosition - circlePosition >= 0.099)
+    }
+
+    @Test
+    fun mixedDynamicCircleBoxReplayIsDeterministic() {
+        val material = Material(0.7, 0.3)
+        val circle = Body.dynamic(
+            id = 10, shape = Circle(0.05), material = material, mass = 1.0,
+            position = Vec2(-0.10, 2.0), velocity = Vec2(1.0, 0.4),
+        )
+        val box = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2.ZERO + Vec2(0.0, 2.0), velocity = Vec2.ZERO,
+        )
+        var a = PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(circle, box),
+        ))
+        var b = PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(box, circle),
+        ))
+        repeat(120) {
+            a = advance(a)
+            b = advance(b)
         }
+        assertEquals(a.stateHash(), b.stateHash())
+        assertEquals(a.bodies, b.bodies)
     }
 
     @Test
