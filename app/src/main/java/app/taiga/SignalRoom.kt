@@ -35,7 +35,8 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 @Composable
-fun SignalRoomScreen(onBack: () -> Unit) {
+fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
+    var labMode by remember { mutableIntStateOf(0) }
     BackHandler(onBack = onBack)
 
     var caseIndex by remember { mutableIntStateOf(0) }
@@ -72,6 +73,30 @@ fun SignalRoomScreen(onBack: () -> Unit) {
                 style = sans(500, 14.sp, ink.copy(alpha = 0.72f), line = 19.sp),
             )
 
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf("TRAINING (3 CASES)", "SIGNAL ROOM 2.0").forEachIndexed { idx, label ->
+                    val active = labMode == idx
+                    Box(
+                        Modifier.weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) ink else ink.copy(alpha = 0.05f))
+                            .border(1.dp, if (active) ink else hair, RoundedCornerShape(8.dp))
+                            .press("signal-mode-$idx") { labMode = idx }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(label, style = geo(700, 8.5.sp, if (active) bg else ink, tracking = 0.9.sp))
+                    }
+                }
+            }
+
+            ErebusAnimatedSection(targetState = labMode, label = "signal-room-mode") { currentLabMode ->
+            Column(Modifier.fillMaxWidth()) {
+            if (currentLabMode == 1) {
+                Spacer(Modifier.height(20.dp))
+                SignalRoomV2Panel(me = me)
+            } else {
             Spacer(Modifier.height(22.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 SIGNAL_CASES.forEachIndexed { index, item ->
@@ -113,12 +138,7 @@ fun SignalRoomScreen(onBack: () -> Unit) {
                         BasicText("${(value * 100.0).roundToInt()}%", style = sansNum(800, 17.sp, if (leader) Orange else ink))
                     }
                     Spacer(Modifier.height(2.dp))
-                    Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(ink.copy(alpha = 0.08f))) {
-                        Box(
-                            Modifier.fillMaxWidth(value.toFloat()).fillMaxHeight()
-                                .clip(CircleShape).background(if (leader) Orange else ink.copy(alpha = 0.52f)),
-                        )
-                    }
+                    ErebusAnimatedBar(fraction = value.toFloat(), fillColor = if (leader) Orange else ink.copy(alpha = 0.52f), trackColor = ink.copy(alpha = 0.08f), height = 7.dp, label = "sr-post-$index")
                     Spacer(Modifier.height(3.dp))
                     BasicText(
                         if (revealedCount == 0) "PRIOR  ·  ${(prior * 100.0).roundToInt()}%"
@@ -289,6 +309,9 @@ fun SignalRoomScreen(onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+            }
+            }
             }
             Spacer(Modifier.height(36.dp))
         }

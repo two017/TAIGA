@@ -167,6 +167,8 @@ fun App(sil: Sil, art: Art) {
     var dailyWordOpen by remember { mutableStateOf(false) }
     var pool3dOpen by remember { mutableStateOf(false) }
     var signalRoomOpen by remember { mutableStateOf(false) }
+    var wealthOpen by remember { mutableStateOf(false) }
+    var intelligenceOpen by remember { mutableStateOf(false) }
     var themes by remember { mutableStateOf<Map<String, ThemeChoice>>(emptyMap()) }
     var places by remember { mutableStateOf<Map<String, Place>>(emptyMap()) }
     var walkieDrops by remember { mutableStateOf<Map<String, VoiceDrop>>(emptyMap()) }
@@ -330,6 +332,8 @@ fun App(sil: Sil, art: Art) {
                         onDailyWord = { dailyWordOpen = true },
                         onPool3D = { pool3dOpen = true },
                         onSignalRoom = { signalRoomOpen = true },
+                        onWealth = { wealthOpen = true },
+                        onIntelligence = { intelligenceOpen = true },
                     )
                     2 -> PlansScreen(who, verified, active = !forReal, onWho = { picking = true }, onForReal = { forReal = true }, preset = pitch, onPreset = { pitch = null }, onSketch = { sketch = true }, onTickets = { tickets = true }, matches = matches)
                     3 -> MuseumScreen(
@@ -446,7 +450,9 @@ fun App(sil: Sil, art: Art) {
         if (dotsBoxesOpen) DotsBoxesScreen(who, verified) { dotsBoxesOpen = false }
         if (dailyWordOpen) DailyWordScreen(who, verified) { dailyWordOpen = false }
         if (pool3dOpen) Pool3DScreen(who, verified) { pool3dOpen = false }
-        if (signalRoomOpen) SignalRoomScreen { signalRoomOpen = false }
+        if (signalRoomOpen) Grow(tapAt[0]) { SignalRoomScreen(me = who) { signalRoomOpen = false } }
+        if (wealthOpen) Grow(tapAt[0]) { WealthScreen(matches = matches, me = who) { wealthOpen = false } }
+        if (intelligenceOpen) Grow(tapAt[0]) { IntelligenceDivisionScreen(matches = matches, me = who) { intelligenceOpen = false } }
         if (tour) TourScreen { tour = false }
         else if (news.isNotEmpty()) WhatsNewScreen(news) { news = emptyList() }
         if (picking) WhoDialog(
