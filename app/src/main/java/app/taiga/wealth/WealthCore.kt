@@ -12,6 +12,7 @@ value class Tgc(val value: Long) : Comparable<Tgc> {
 enum class WealthBucket {
     EARNED,
     LEADERSHIP_PREMIUM,
+    WAGER,
     ADJUSTMENT,
 }
 
@@ -21,6 +22,9 @@ enum class WealthEntryType {
     ACHIEVEMENT,
     STRATEGIC_CONTRIBUTION,
     LEADERSHIP_PREMIUM,
+    WAGER_STAKE,
+    WAGER_PAYOUT,
+    WAGER_REFUND,
     REVERSAL,
     ADJUSTMENT;
 
@@ -30,6 +34,9 @@ enum class WealthEntryType {
         ACHIEVEMENT,
         STRATEGIC_CONTRIBUTION -> WealthBucket.EARNED
         LEADERSHIP_PREMIUM -> WealthBucket.LEADERSHIP_PREMIUM
+        WAGER_STAKE,
+        WAGER_PAYOUT,
+        WAGER_REFUND -> WealthBucket.WAGER
         ADJUSTMENT -> WealthBucket.ADJUSTMENT
         REVERSAL -> null
     }
@@ -112,6 +119,17 @@ data class WealthTransaction(
                     require(amount.value != 0L) { "posted adjustment cannot be zero" }
                 }
             }
+            WealthEntryType.WAGER_STAKE -> {
+                require(amount.value < 0L) { "wager stake amount must be strictly negative" }
+                require(reversesTransactionId == null) { "only reversal entries may reference a reversed transaction" }
+                require(bucket == WealthBucket.WAGER) { "wager stake must use bucket WAGER" }
+            }
+            WealthEntryType.WAGER_PAYOUT,
+            WealthEntryType.WAGER_REFUND -> {
+                require(amount.value > 0L) { "$type amount must be strictly positive" }
+                require(reversesTransactionId == null) { "only reversal entries may reference a reversed transaction" }
+                require(bucket == WealthBucket.WAGER) { "$type must use bucket WAGER" }
+            }
             WealthEntryType.MATCH_PARTICIPATION,
             WealthEntryType.MATCH_PERFORMANCE,
             WealthEntryType.ACHIEVEMENT,
@@ -172,8 +190,16 @@ data class WealthAwardCommand(
         require(policyVersion == policy.policyVersion) { "command policyVersion must match active policy" }
         require(playerId in policy.authorizedMembers) { "playerId must be an authorized member" }
         require(amount.value > 0L) { "award amount must be positive" }
-        require(type !in setOf(WealthEntryType.REVERSAL, WealthEntryType.ADJUSTMENT)) {
-            "reversals and adjustments require dedicated audited workflows"
+        require(
+            type !in setOf(
+                WealthEntryType.REVERSAL,
+                WealthEntryType.ADJUSTMENT,
+                WealthEntryType.WAGER_STAKE,
+                WealthEntryType.WAGER_PAYOUT,
+                WealthEntryType.WAGER_REFUND,
+            ),
+        ) {
+            "reversals, adjustments, and wagers require dedicated audited workflows"
         }
         require(sourceId.isNotBlank()) { "sourceId is required" }
         require(isSafeFirestoreId(sourceKey)) { "sourceKey must be a safe document ID" }
@@ -200,11 +226,13 @@ data class WealthBalance(
     val adjustments: Tgc,
     val adjustmentReversals: Tgc,
     val postedEntryCount: Int,
+    val wagerNet: Tgc = Tgc(0),
+    val wagerReversals: Tgc = Tgc(0),
 ) {
     val earned: Tgc get() = grossEarned - earnedReversals
     val leadershipPremium: Tgc get() = grossLeadershipPremium - leadershipReversals
-    val totalReversals: Tgc get() = earnedReversals + leadershipReversals + adjustmentReversals
-    val netWorth: Tgc get() = earned + leadershipPremium + adjustments
+    val totalReversals: Tgc get() = earnedReversals + leadershipReversals + adjustmentReversals + wagerReversals
+    val netWorth: Tgc get() = earned + leadershipPremium + adjustments + wagerNet
 }
 
 /**
@@ -237,6 +265,8 @@ fun calculateWealthBalance(playerId: String, entries: Iterable<WealthTransaction
     var leadershipReversals = Tgc(0)
     var adjustments = Tgc(0)
     var adjustmentReversals = Tgc(0)
+    var wagerNet = Tgc(0)
+    var wagerReversals = Tgc(0)
     val reversedTargetIds = HashSet<String>()
 
     for (entry in posted) {
@@ -247,6 +277,10 @@ fun calculateWealthBalance(playerId: String, entries: Iterable<WealthTransaction
             WealthEntryType.STRATEGIC_CONTRIBUTION -> grossEarned += entry.amount
 
             WealthEntryType.LEADERSHIP_PREMIUM -> grossLeadership += entry.amount
+
+            WealthEntryType.WAGER_STAKE,
+            WealthEntryType.WAGER_PAYOUT,
+            WealthEntryType.WAGER_REFUND -> wagerNet += entry.amount
 
             WealthEntryType.ADJUSTMENT -> adjustments += entry.amount
 
@@ -276,6 +310,10 @@ fun calculateWealthBalance(playerId: String, entries: Iterable<WealthTransaction
                 when (targetBucket) {
                     WealthBucket.EARNED -> earnedReversals += target.amount
                     WealthBucket.LEADERSHIP_PREMIUM -> leadershipReversals += target.amount
+                    WealthBucket.WAGER -> {
+                        wagerNet += entry.amount
+                        wagerReversals += target.amount
+                    }
                     WealthBucket.ADJUSTMENT -> {
                         adjustments += entry.amount
                         adjustmentReversals += target.amount
@@ -294,6 +332,8 @@ fun calculateWealthBalance(playerId: String, entries: Iterable<WealthTransaction
         adjustments = adjustments,
         adjustmentReversals = adjustmentReversals,
         postedEntryCount = posted.size,
+        wagerNet = wagerNet,
+        wagerReversals = wagerReversals,
     ).also { balance ->
         check(balance.netWorth == rawSum) {
             "balance reconciliation failure for $playerId: netWorth=${balance.netWorth.value}, rawSum=${rawSum.value}"

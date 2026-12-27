@@ -2,8 +2,15 @@ package app.taiga
 
 import android.content.Context
 import app.taiga.intelligence.IntelligenceAgent
+import app.taiga.wealth.Tgc
+import app.taiga.wealth.WagerBet
+import app.taiga.wealth.WagerPool
+import app.taiga.wealth.WagerPoolStatus
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class CloudIntelligenceFinding(
     val id: String,
@@ -28,6 +35,94 @@ fun fullTaigaArchive(ctx: Context, matches: List<LoggedMatch>): List<LoggedMatch
     val extraLogged = matches.filter { it.game in GAME_META }
     return (fromRecords + extraLogged)
         .distinctBy { Triple(it.game, it.id, "${it.date}|${it.title}|${it.winner}") }
+}
+
+/**
+ * Local device cache for wager pools so members can open pools, place bets, and settle
+ * zero-sum payouts right away even while offline or before Firestore rules are published.
+ */
+object WagerLocalStore {
+    private const val PREF = "taiga_erebus_wagers_v1"
+    private const val KEY = "pools_json"
+
+    fun load(ctx: Context): List<WagerPool> {
+        val raw = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val pArr = o.optJSONArray("participants") ?: JSONArray()
+                    val participants = (0 until pArr.length()).map { pArr.getString(it) }
+                    val wArr = o.optJSONArray("winnerIds") ?: JSONArray()
+                    val winners = (0 until wArr.length()).map { wArr.getString(it) }
+                    val bArr = o.optJSONArray("bets") ?: JSONArray()
+                    val bets = (0 until bArr.length()).map { j ->
+                        val b = bArr.getJSONObject(j)
+                        WagerBet(
+                            betId = b.getString("betId"),
+                            poolId = b.getString("poolId"),
+                            bettorId = b.getString("bettorId"),
+                            backedPlayerId = b.getString("backedPlayerId"),
+                            amount = Tgc(b.getLong("amount")),
+                            placedAt = b.getLong("placedAt"),
+                        )
+                    }
+                    val status = runCatching { WagerPoolStatus.valueOf(o.optString("status", "OPEN")) }
+                        .getOrDefault(WagerPoolStatus.OPEN)
+                    add(
+                        WagerPool(
+                            poolId = o.getString("poolId"),
+                            gameKey = o.getString("gameKey"),
+                            matchTitle = o.getString("matchTitle"),
+                            matchId = o.optString("matchId").takeIf { it.isNotBlank() },
+                            createdBy = o.getString("createdBy"),
+                            participants = participants,
+                            status = status,
+                            createdAt = o.getLong("createdAt"),
+                            lockedAt = if (o.has("lockedAt") && !o.isNull("lockedAt")) o.getLong("lockedAt") else null,
+                            winnerIds = winners,
+                            bets = bets,
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun save(ctx: Context, pools: List<WagerPool>) {
+        val arr = JSONArray()
+        pools.take(40).forEach { pool ->
+            val o = JSONObject().apply {
+                put("poolId", pool.poolId)
+                put("gameKey", pool.gameKey)
+                put("matchTitle", pool.matchTitle)
+                put("matchId", pool.matchId ?: "")
+                put("createdBy", pool.createdBy)
+                put("participants", JSONArray(pool.participants))
+                put("status", pool.status.name)
+                put("createdAt", pool.createdAt)
+                if (pool.lockedAt != null) put("lockedAt", pool.lockedAt)
+                put("winnerIds", JSONArray(pool.winnerIds))
+                val bArr = JSONArray()
+                pool.bets.forEach { b ->
+                    bArr.put(
+                        JSONObject().apply {
+                            put("betId", b.betId)
+                            put("poolId", b.poolId)
+                            put("bettorId", b.bettorId)
+                            put("backedPlayerId", b.backedPlayerId)
+                            put("amount", b.amount.value)
+                            put("placedAt", b.placedAt)
+                        },
+                    )
+                }
+                put("bets", bArr)
+            }
+            arr.put(o)
+        }
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+    }
 }
 
 object ErebusCloud {
@@ -102,5 +197,161 @@ object ErebusCloud {
                 onChange(items)
             }
         return { reg.remove() }
+    }
+
+    /** Creates an OPEN wager pool in Firestore (wagerPools/{poolId}). */
+    fun createWagerPool(ctx: Context, pool: WagerPool, onDone: (String?) -> Unit) {
+        if (!Cloud.available(ctx)) {
+            onDone("Saved locally (offline mode).")
+            return
+        }
+        val doc = hashMapOf<String, Any?>(
+            "gameKey" to pool.gameKey,
+            "matchTitle" to pool.matchTitle,
+            "matchId" to pool.matchId,
+            "createdBy" to pool.createdBy,
+            "participants" to pool.participants,
+            "status" to "OPEN",
+            "createdAt" to pool.createdAt,
+            "lockedAt" to null,
+            "winnerIds" to emptyList<String>(),
+        )
+        db.collection("wagerPools").document(pool.poolId)
+            .set(doc)
+            .addOnSuccessListener { onDone(null) }
+            .addOnFailureListener { e -> onDone(e.localizedMessage ?: "Saved locally; cloud rules pending.") }
+    }
+
+    /** Places an immutable wager bet in wagerPools/{poolId}/bets/{betId}. */
+    fun placeWagerBet(ctx: Context, bet: WagerBet, onDone: (String?) -> Unit) {
+        if (!Cloud.available(ctx)) {
+            onDone("Bet saved locally (offline mode).")
+            return
+        }
+        val doc = mapOf(
+            "poolId" to bet.poolId,
+            "bettorId" to bet.bettorId,
+            "backedPlayerId" to bet.backedPlayerId,
+            "amount" to bet.amount.value,
+            "placedAt" to bet.placedAt,
+        )
+        db.collection("wagerPools").document(bet.poolId)
+            .collection("bets").document(bet.betId)
+            .set(doc)
+            .addOnSuccessListener { onDone(null) }
+            .addOnFailureListener { e -> onDone(e.localizedMessage ?: "Saved locally; cloud rules pending.") }
+    }
+
+    /** Transitions pool status in Firestore (LOCKED, READY_TO_SETTLE, or VOIDED). */
+    fun updateWagerPoolStatus(
+        ctx: Context,
+        poolId: String,
+        cloudStatus: String,
+        lockedAt: Long?,
+        winnerIds: List<String>,
+        onDone: (String?) -> Unit,
+    ) {
+        if (!Cloud.available(ctx)) {
+            onDone("Updated locally (offline mode).")
+            return
+        }
+        val patch = hashMapOf<String, Any?>(
+            "status" to cloudStatus,
+            "lockedAt" to lockedAt,
+            "winnerIds" to winnerIds,
+        )
+        db.collection("wagerPools").document(poolId)
+            .update(patch)
+            .addOnSuccessListener { onDone(null) }
+            .addOnFailureListener { e -> onDone(e.localizedMessage ?: "Updated locally; cloud rules pending.") }
+    }
+
+    /** Listens to recent wager pools and their immutable bets subcollections. */
+    fun listenWagerPools(
+        ctx: Context,
+        onChange: (List<WagerPool>) -> Unit,
+    ): () -> Unit {
+        if (!Cloud.available(ctx)) return {}
+        val poolsById = LinkedHashMap<String, WagerPool>()
+        val betsByPool = HashMap<String, List<WagerBet>>()
+        val betRegs = HashMap<String, ListenerRegistration>()
+
+        fun emit() {
+            val combined = poolsById.values
+                .map { p -> p.copy(bets = betsByPool[p.poolId].orEmpty()) }
+                .sortedByDescending { it.createdAt }
+            onChange(combined)
+        }
+
+        val rootReg = db.collection("wagerPools")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(20)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val activeIds = HashSet<String>()
+                snap.documents.forEach { d ->
+                    val gameKey = d.getString("gameKey") ?: return@forEach
+                    val title = d.getString("matchTitle") ?: return@forEach
+                    val createdBy = d.getString("createdBy") ?: return@forEach
+                    val participants = (d.get("participants") as? List<*>)?.map { it.toString() } ?: return@forEach
+                    val winners = (d.get("winnerIds") as? List<*>)?.map { it.toString() } ?: emptyList()
+                    val rawStatus = d.getString("status") ?: "OPEN"
+                    val status = when (rawStatus) {
+                        "OPEN" -> WagerPoolStatus.OPEN
+                        "LOCKED", "READY_TO_SETTLE" -> WagerPoolStatus.LOCKED
+                        "SETTLED" -> WagerPoolStatus.SETTLED
+                        "REFUNDED" -> WagerPoolStatus.REFUNDED
+                        "VOIDED" -> WagerPoolStatus.VOIDED
+                        else -> WagerPoolStatus.OPEN
+                    }
+                    activeIds += d.id
+                    poolsById[d.id] = WagerPool(
+                        poolId = d.id,
+                        gameKey = gameKey,
+                        matchTitle = title,
+                        matchId = d.getString("matchId"),
+                        createdBy = createdBy,
+                        participants = participants,
+                        status = status,
+                        createdAt = d.getLong("createdAt") ?: 1L,
+                        lockedAt = d.getLong("lockedAt"),
+                        winnerIds = winners,
+                    )
+                    if (d.id !in betRegs) {
+                        betRegs[d.id] = d.reference.collection("bets")
+                            .orderBy("placedAt", Query.Direction.ASCENDING)
+                            .addSnapshotListener { bSnap, _ ->
+                                if (bSnap == null) return@addSnapshotListener
+                                betsByPool[d.id] = bSnap.documents.mapNotNull { bd ->
+                                    val bettor = bd.getString("bettorId") ?: return@mapNotNull null
+                                    val backed = bd.getString("backedPlayerId") ?: return@mapNotNull null
+                                    val amt = bd.getLong("amount") ?: return@mapNotNull null
+                                    WagerBet(
+                                        betId = bd.id,
+                                        poolId = d.id,
+                                        bettorId = bettor,
+                                        backedPlayerId = backed,
+                                        amount = Tgc(amt),
+                                        placedAt = bd.getLong("placedAt") ?: 1L,
+                                    )
+                                }
+                                emit()
+                            }
+                    }
+                }
+                val stale = betRegs.keys.filter { it !in activeIds }
+                stale.forEach { id ->
+                    betRegs.remove(id)?.remove()
+                    poolsById.remove(id)
+                    betsByPool.remove(id)
+                }
+                emit()
+            }
+
+        return {
+            rootReg.remove()
+            betRegs.values.forEach { it.remove() }
+            betRegs.clear()
+        }
     }
 }

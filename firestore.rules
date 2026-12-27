@@ -372,5 +372,46 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+
+    // ---- EREBUS: Game Wager Pools (immutable bets while OPEN; backend settles payouts) ----
+    match /wagerPools/{poolId} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly([
+          'gameKey', 'matchTitle', 'matchId', 'createdBy', 'participants',
+          'status', 'createdAt', 'lockedAt', 'winnerIds'
+        ])
+        && request.resource.data.createdBy == me()
+        && request.resource.data.gameKey is string && request.resource.data.gameKey.size() >= 1 && request.resource.data.gameKey.size() <= 24
+        && request.resource.data.matchTitle is string && request.resource.data.matchTitle.size() >= 1 && request.resource.data.matchTitle.size() <= 120
+        && (request.resource.data.matchId == null || request.resource.data.matchId is string)
+        && request.resource.data.participants is list && request.resource.data.participants.size() >= 2 && request.resource.data.participants.size() <= 4
+        && request.resource.data.status == 'OPEN'
+        && request.resource.data.createdAt is int && request.resource.data.createdAt > 0
+        && request.resource.data.lockedAt == null
+        && request.resource.data.winnerIds is list && request.resource.data.winnerIds.size() == 0;
+      allow update: if isMember()
+        && resource.data.status in ['OPEN', 'LOCKED']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'lockedAt', 'winnerIds'])
+        && request.resource.data.status in ['LOCKED', 'READY_TO_SETTLE', 'VOIDED']
+        && request.resource.data.winnerIds is list;
+      allow delete: if false;
+
+      match /bets/{betId} {
+        allow read: if isMember();
+        allow create: if isMember()
+          && get(/databases/$(database)/documents/wagerPools/$(poolId)).data.status == 'OPEN'
+          && request.resource.data.keys().hasOnly([
+            'poolId', 'bettorId', 'backedPlayerId', 'amount', 'placedAt'
+          ])
+          && request.resource.data.poolId == poolId
+          && request.resource.data.bettorId == me()
+          && request.resource.data.backedPlayerId in get(/databases/$(database)/documents/wagerPools/$(poolId)).data.participants
+          && request.resource.data.amount is int && request.resource.data.amount > 0
+          && request.resource.data.placedAt is int && request.resource.data.placedAt > 0;
+        allow update, delete: if false;
+      }
+    }
+
   }
 }
