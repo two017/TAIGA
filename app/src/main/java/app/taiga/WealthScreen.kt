@@ -1,6 +1,9 @@
 package app.taiga
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -54,10 +57,6 @@ import kotlin.math.abs
 
 private const val CHAMPIONSHIP_TITLE_TGC = 500L
 
-/**
- * Provisional local preview policy for UI simulation before authoritative wealthPolicies/{v}
- * and the trusted settlement backend are deployed.
- */
 private fun provisionalPreviewPolicy(): WealthEconomyPolicy = WealthEconomyPolicy(
     context = WealthPolicyContext(
         policyVersion = 1,
@@ -96,7 +95,6 @@ private fun normalizeArchiveMatchForPreview(match: LoggedMatch, index: Int): Log
         gameSlot * 100_000L + abs(match.id).coerceAtMost(90_000L) + (index + 1L)
     }
 
-    // Built-in Ludo archive rows may populate `scores` (points) without `order`; derive deterministic order.
     val normalizedOrder = if (
         match.game == "ludo" &&
         match.order.size < 2 &&
@@ -123,7 +121,6 @@ private fun buildPreviewLedger(
     var skippedMatches = 0
     var titlesCredited = 0
 
-    // 1. ARYK's explicit permanent leadership asset (separate bucket from earned wealth)
     val leaderCmd = planLeadershipPremiumCommand(policy, requestedBy = "policy-v1-preview")
     if (index.register(leaderCmd.sourceKey)) {
         entries += WealthTransaction(
@@ -141,7 +138,6 @@ private fun buildPreviewLedger(
         )
     }
 
-    // 2. Confirmed historical championship titles from PROFILES shelves
     ORDER.forEach { playerId ->
         val profile = PROFILES[playerId] ?: return@forEach
         profile.shelves.forEach { shelf ->
@@ -169,7 +165,6 @@ private fun buildPreviewLedger(
         }
     }
 
-    // 3. Built-in historical archive + logged matches
     archiveMatches.forEachIndexed { rowIdx, rawMatch ->
         val match = normalizeArchiveMatchForPreview(rawMatch, rowIdx)
         val status = when {
@@ -256,6 +251,7 @@ fun WealthScreen(
         if (rankingKind == WealthRankingKind.NET_WORTH) rankPlayersByNetWorth(balances.values)
         else rankPlayersByEarnedWealth(balances.values)
     }
+    val maxPrimaryTgc = remember(ranked) { ranked.maxOfOrNull { it.primaryValue.value }?.coerceAtLeast(1L) ?: 1L }
     val activeBalance = balances[selectedPlayer] ?: calculateWealthBalance(selectedPlayer, emptyList())
     val playerEntries = remember(ledger, selectedPlayer, filterType) {
         ledger.filter { it.playerId == selectedPlayer && (filterType == null || it.type == filterType) }
@@ -271,15 +267,11 @@ fun WealthScreen(
             Modifier.fillMaxSize().statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 20.dp)
-                .padding(bottom = 140.dp),
+                .padding(bottom = 160.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 BasicText("TAIGA  /  EREBUS WEALTH", style = geo(700, 9.sp, Orange, tracking = 1.5.sp))
-                BasicText(
-                    "← CLOSE",
-                    Modifier.press("wealth-back") { onBack() }.padding(horizontal = 6.dp, vertical = 4.dp),
-                    style = geo(700, 9.sp, ink.copy(alpha = 0.72f), tracking = 1.sp),
-                )
+                BasicText("v1.5.0", style = geo(600, 8.sp, ink.copy(alpha = 0.5f), tracking = 1.sp))
             }
 
             Spacer(Modifier.height(16.dp))
@@ -318,203 +310,242 @@ fun WealthScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("INDEX", "LEDGER", "POLICY").forEachIndexed { idx, label ->
                     val active = section == idx
+                    val pillBg = rememberErebusColor(if (active) Orange else ink.copy(alpha = 0.05f), "w-tab-bg-$idx")
+                    val pillBorder = rememberErebusColor(if (active) Orange else hair, "w-tab-bd-$idx")
+                    val pillInk = rememberErebusColor(if (active) OnAccent else ink, "w-tab-ink-$idx")
                     Box(
                         Modifier.weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) Orange else ink.copy(alpha = 0.05f))
-                            .border(1.dp, if (active) Orange else hair, RoundedCornerShape(8.dp))
+                            .background(pillBg)
+                            .border(1.dp, pillBorder, RoundedCornerShape(8.dp))
                             .press("wealth-sec-$idx") { section = idx }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BasicText(label, style = geo(700, 9.sp, if (active) OnAccent else ink, tracking = 1.sp))
+                        BasicText(label, style = geo(700, 9.sp, pillInk, tracking = 1.sp))
                     }
                 }
             }
 
             Spacer(Modifier.height(18.dp))
 
-            when (section) {
-                0 -> {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            WealthRankingKind.NET_WORTH to "NET WORTH RANK",
-                            WealthRankingKind.EARNED_WEALTH to "EARNED ONLY RANK",
-                        ).forEach { (kind, label) ->
-                            val active = rankingKind == kind
-                            Box(
-                                Modifier.weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (active) ink else ink.copy(alpha = 0.04f))
-                                    .border(1.dp, if (active) ink else hair, RoundedCornerShape(8.dp))
-                                    .press("wealth-rank-${kind.name}") { rankingKind = kind }
-                                    .padding(vertical = 9.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BasicText(label, style = geo(700, 8.sp, if (active) bg else ink, tracking = 0.9.sp))
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    ranked.forEach { row ->
-                        val isSelected = row.playerId == selectedPlayer
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .padding(vertical = 5.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) Orange.copy(alpha = 0.12f) else ink.copy(alpha = 0.035f))
-                                .border(1.dp, if (isSelected) Orange else hair, RoundedCornerShape(10.dp))
-                                .press("wealth-player-${row.playerId}") { selectedPlayer = row.playerId }
-                                .padding(14.dp),
-                        ) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    BasicText("0${row.rank}", style = geo(700, 12.sp, Orange, tracking = 0.8.sp))
-                                    BasicText(row.playerId, style = sans(900, 20.sp, ink, tracking = (-0.5).sp))
-                                    if (row.leadershipPremium.value > 0L) {
-                                        BasicText(
-                                            "LEADER",
-                                            Modifier.background(Orange).padding(horizontal = 6.dp, vertical = 2.dp),
-                                            style = geo(700, 7.sp, OnAccent, tracking = 0.9.sp),
-                                        )
+            ErebusAnimatedSection(targetState = section, label = "wealth-section") { activeSection ->
+                Column(Modifier.fillMaxWidth()) {
+                    when (activeSection) {
+                        0 -> {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    WealthRankingKind.NET_WORTH to "NET WORTH RANK",
+                                    WealthRankingKind.EARNED_WEALTH to "EARNED ONLY RANK",
+                                ).forEach { (kind, label) ->
+                                    val active = rankingKind == kind
+                                    val rBg = rememberErebusColor(if (active) ink else ink.copy(alpha = 0.04f), "wr-bg-${kind.name}")
+                                    val rInk = rememberErebusColor(if (active) bg else ink, "wr-ink-${kind.name}")
+                                    Box(
+                                        Modifier.weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(rBg)
+                                            .border(1.dp, if (active) ink else hair, RoundedCornerShape(8.dp))
+                                            .press("wealth-rank-${kind.name}") { rankingKind = kind }
+                                            .padding(vertical = 9.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText(label, style = geo(700, 8.sp, rInk, tracking = 0.9.sp))
                                     }
                                 }
-                                BasicText(formatTgc(row.primaryValue), style = sans(800, 18.sp, ink, tracking = (-0.4).sp))
                             }
-                            Spacer(Modifier.height(6.dp))
-                            BasicText(
-                                "Earned: ${formatTgc(row.earned)}  ·  Leadership asset: ${formatTgc(row.leadershipPremium)}  ·  Net worth: ${formatTgc(row.netWorth)}",
-                                style = sans(400, 11.sp, ink.copy(alpha = 0.65f)),
-                            )
-                        }
-                    }
 
-                    Spacer(Modifier.height(18.dp))
-                    Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
-                        BasicText("$selectedPlayer  /  BALANCE BREAKDOWN", style = geo(700, 9.sp, Orange, tracking = 1.1.sp))
-                        Spacer(Modifier.height(10.dp))
-                        WealthMetricRow("Earned match & title wealth", formatTgc(activeBalance.earned), ink)
-                        WealthMetricRow("Leadership valuation premium", formatTgc(activeBalance.leadershipPremium), ink)
-                        WealthMetricRow("Reversals applied", formatTgc(activeBalance.totalReversals), ink)
-                        WealthMetricRow("Adjustments", formatTgc(activeBalance.adjustments), ink)
-                        WealthMetricRow("Posted ledger entries", "${activeBalance.postedEntryCount}", ink)
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(hair))
-                        Spacer(Modifier.height(8.dp))
-                        WealthMetricRow("Authoritative Net Worth", formatTgc(activeBalance.netWorth), Orange)
-                    }
-                }
-
-                1 -> {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ORDER.forEach { p ->
-                            val active = p == selectedPlayer
-                            Box(
-                                Modifier.weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (active) Orange else ink.copy(alpha = 0.04f))
-                                    .border(1.dp, if (active) Orange else hair, RoundedCornerShape(8.dp))
-                                    .press("ledger-p-$p") { selectedPlayer = p }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BasicText(p, style = geo(700, 9.sp, if (active) OnAccent else ink, tracking = 0.7.sp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            null to "ALL",
-                            WealthEntryType.MATCH_PERFORMANCE to "PERF",
-                            WealthEntryType.MATCH_PARTICIPATION to "PART",
-                            WealthEntryType.ACHIEVEMENT to "TITLES",
-                        ).forEach { (t, lbl) ->
-                            val active = filterType == t
-                            Box(
-                                Modifier.weight(1f)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (active) ink else ink.copy(alpha = 0.04f))
-                                    .border(1.dp, if (active) ink else hair, RoundedCornerShape(7.dp))
-                                    .press("ledger-f-$lbl") { filterType = t }
-                                    .padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BasicText(lbl, style = geo(700, 8.sp, if (active) bg else ink, tracking = 0.7.sp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    BasicText("${playerEntries.size} ENTRIES FOR $selectedPlayer", style = geo(700, 9.sp, ink.copy(alpha = 0.6f), tracking = 1.sp))
-                    Spacer(Modifier.height(8.dp))
-                    if (playerEntries.isEmpty()) {
-                        BasicText("No matching ledger entries yet.", style = sans(400, 13.sp, ink.copy(alpha = 0.6f)))
-                    } else {
-                        playerEntries.take(60).forEach { tx ->
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                                    .border(1.dp, hair, RoundedCornerShape(9.dp))
-                                    .padding(11.dp),
-                            ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    BasicText(tx.type.name.replace('_', ' '), style = geo(700, 8.sp, Orange, tracking = 0.8.sp))
+                            Spacer(Modifier.height(14.dp))
+                            ranked.forEach { row ->
+                                val isSelected = row.playerId == selectedPlayer
+                                val cardBg = rememberErebusColor(
+                                    if (isSelected) Orange.copy(alpha = 0.12f) else ink.copy(alpha = 0.035f),
+                                    "wcard-bg-${row.playerId}",
+                                )
+                                val cardBorder = rememberErebusColor(
+                                    if (isSelected) Orange else hair,
+                                    "wcard-bd-${row.playerId}",
+                                )
+                                val share = (row.primaryValue.value.toFloat() / maxPrimaryTgc.toFloat()).coerceIn(0f, 1f)
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .padding(vertical = 5.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(cardBg)
+                                        .border(1.dp, cardBorder, RoundedCornerShape(10.dp))
+                                        .animateContentSize(tween(220, easing = FastOutSlowInEasing))
+                                        .press("wealth-player-${row.playerId}") { selectedPlayer = row.playerId }
+                                        .padding(14.dp),
+                                ) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            BasicText("0${row.rank}", style = geo(700, 12.sp, Orange, tracking = 0.8.sp))
+                                            BasicText(row.playerId, style = sans(900, 20.sp, ink, tracking = (-0.5).sp))
+                                            if (row.leadershipPremium.value > 0L) {
+                                                BasicText(
+                                                    "LEADER",
+                                                    Modifier.background(Orange).padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    style = geo(700, 7.sp, OnAccent, tracking = 0.9.sp),
+                                                )
+                                            }
+                                        }
+                                        BasicText(formatTgc(row.primaryValue), style = sansNum(800, 18.sp, ink, tracking = (-0.4).sp))
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    ErebusAnimatedBar(
+                                        fraction = share,
+                                        fillColor = if (row.rank == 1 || isSelected) Orange else ink.copy(alpha = 0.55f),
+                                        trackColor = ink.copy(alpha = 0.08f),
+                                        height = 5.dp,
+                                        label = "wbar-${row.playerId}",
+                                    )
+                                    Spacer(Modifier.height(7.dp))
                                     BasicText(
-                                        (if (tx.amount.value >= 0) "+" else "") + formatTgc(tx.amount),
-                                        style = sans(800, 14.sp, ink),
+                                        "Earned: ${formatTgc(row.earned)}  ·  Leadership asset: ${formatTgc(row.leadershipPremium)}  ·  Net worth: ${formatTgc(row.netWorth)}",
+                                        style = sans(400, 11.sp, ink.copy(alpha = 0.65f)),
                                     )
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                BasicText(tx.description, style = sans(500, 12.sp, ink.copy(alpha = 0.85f)))
-                                Spacer(Modifier.height(2.dp))
+                            }
+
+                            Spacer(Modifier.height(18.dp))
+                            ErebusAnimatedSection(targetState = selectedPlayer, label = "wealth-breakdown") { chosen ->
+                                val b = balances[chosen] ?: activeBalance
+                                Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                                    BasicText("$chosen  /  BALANCE BREAKDOWN", style = geo(700, 9.sp, Orange, tracking = 1.1.sp))
+                                    Spacer(Modifier.height(10.dp))
+                                    WealthMetricRow("Earned match & title wealth", formatTgc(b.earned), ink)
+                                    WealthMetricRow("Leadership valuation premium", formatTgc(b.leadershipPremium), ink)
+                                    WealthMetricRow("Reversals applied", formatTgc(b.totalReversals), ink)
+                                    WealthMetricRow("Adjustments", formatTgc(b.adjustments), ink)
+                                    WealthMetricRow("Posted ledger entries", "${b.postedEntryCount}", ink)
+                                    Spacer(Modifier.height(8.dp))
+                                    Box(Modifier.fillMaxWidth().height(1.dp).background(hair))
+                                    Spacer(Modifier.height(8.dp))
+                                    WealthMetricRow("Authoritative Net Worth", formatTgc(b.netWorth), Orange)
+                                }
+                            }
+                        }
+
+                        1 -> {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ORDER.forEach { p ->
+                                    val active = p == selectedPlayer
+                                    val pBg = rememberErebusColor(if (active) Orange else ink.copy(alpha = 0.04f), "lp-bg-$p")
+                                    val pInk = rememberErebusColor(if (active) OnAccent else ink, "lp-ink-$p")
+                                    Box(
+                                        Modifier.weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(pBg)
+                                            .border(1.dp, if (active) Orange else hair, RoundedCornerShape(8.dp))
+                                            .press("ledger-p-$p") { selectedPlayer = p }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText(p, style = geo(700, 9.sp, pInk, tracking = 0.7.sp))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    null to "ALL",
+                                    WealthEntryType.MATCH_PERFORMANCE to "PERF",
+                                    WealthEntryType.MATCH_PARTICIPATION to "PART",
+                                    WealthEntryType.ACHIEVEMENT to "TITLES",
+                                ).forEach { (t, lbl) ->
+                                    val active = filterType == t
+                                    val fBg = rememberErebusColor(if (active) ink else ink.copy(alpha = 0.04f), "lf-bg-$lbl")
+                                    val fInk = rememberErebusColor(if (active) bg else ink, "lf-ink-$lbl")
+                                    Box(
+                                        Modifier.weight(1f)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(fBg)
+                                            .border(1.dp, if (active) ink else hair, RoundedCornerShape(7.dp))
+                                            .press("ledger-f-$lbl") { filterType = t }
+                                            .padding(vertical = 7.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText(lbl, style = geo(700, 8.sp, fInk, tracking = 0.7.sp))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            ErebusAnimatedSection(targetState = selectedPlayer to filterType, label = "ledger-list") { _ ->
+                                Column(Modifier.fillMaxWidth()) {
+                                    BasicText("${playerEntries.size} ENTRIES FOR $selectedPlayer", style = geo(700, 9.sp, ink.copy(alpha = 0.6f), tracking = 1.sp))
+                                    Spacer(Modifier.height(8.dp))
+                                    if (playerEntries.isEmpty()) {
+                                        BasicText("No matching ledger entries yet.", style = sans(400, 13.sp, ink.copy(alpha = 0.6f)))
+                                    } else {
+                                        playerEntries.take(60).forEach { tx ->
+                                            Column(
+                                                Modifier.fillMaxWidth()
+                                                    .padding(vertical = 4.dp)
+                                                    .border(1.dp, hair, RoundedCornerShape(9.dp))
+                                                    .padding(11.dp),
+                                            ) {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    BasicText(tx.type.name.replace('_', ' '), style = geo(700, 8.sp, Orange, tracking = 0.8.sp))
+                                                    BasicText(
+                                                        (if (tx.amount.value >= 0) "+" else "") + formatTgc(tx.amount),
+                                                        style = sansNum(800, 14.sp, ink),
+                                                    )
+                                                }
+                                                Spacer(Modifier.height(4.dp))
+                                                BasicText(tx.description, style = sans(500, 12.sp, ink.copy(alpha = 0.85f)))
+                                                Spacer(Modifier.height(2.dp))
+                                                BasicText(
+                                                    "Key: ${tx.sourceKey} · Policy v${tx.policyVersion}",
+                                                    style = geo(600, 7.sp, ink.copy(alpha = 0.5f), tracking = 0.3.sp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        2 -> {
+                            val selfApprovalCheck = remember {
+                                runCatching {
+                                    validateContributionApproval(
+                                        WealthContributionRequest(
+                                            requestId = "audit-check",
+                                            contributorId = "ARYK",
+                                            category = ContributionCategory.RECORDKEEPING,
+                                            description = "Self-approval invariant verification",
+                                            evidenceReference = "policy:1",
+                                            requestedAmount = Tgc(100),
+                                            submittedAt = 1L,
+                                        ),
+                                        approverId = "ARYK",
+                                        authorizedMembers = ORDER.toSet(),
+                                    )
+                                    "FAILED"
+                                }.getOrElse { "ENFORCED" }
+                            }
+
+                            Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                                BasicText("LEADERSHIP & GOVERNANCE RECORD", style = geo(700, 9.sp, Orange, tracking = 1.1.sp))
+                                Spacer(Modifier.height(8.dp))
+                                WealthMetricRow("Canonical Policy Leader", policy.context.leaderPlayerId, ink)
+                                WealthMetricRow("Permanent Leadership Asset", formatTgc(policy.leadershipPremiumTgc), ink)
+                                WealthMetricRow("Championship Title Award", formatTgc(Tgc(CHAMPIONSHIP_TITLE_TGC)), ink)
+                                WealthMetricRow("Active Policy Version", "v${policy.context.policyVersion} (prospective)", ink)
+                                WealthMetricRow("Ledger Immutability", "Append-only + 1:1 reversals", ink)
+                                WealthMetricRow("Self-Approval Guard", selfApprovalCheck, Orange)
+                                Spacer(Modifier.height(10.dp))
                                 BasicText(
-                                    "Key: ${tx.sourceKey} · Policy v${tx.policyVersion}",
-                                    style = geo(600, 7.sp, ink.copy(alpha = 0.5f), tracking = 0.3.sp),
+                                    "ARYK's leadership asset never alters match scores, win rates, or earned-wealth rankings. Strategic contributions require peer approval by a different TAIGA member before backend minting.",
+                                    style = sans(400, 11.sp, ink.copy(alpha = 0.68f), line = 16.sp),
                                 )
                             }
                         }
                     }
                 }
-
-                2 -> {
-                    val selfApprovalCheck = remember {
-                        runCatching {
-                            validateContributionApproval(
-                                WealthContributionRequest(
-                                    requestId = "audit-check",
-                                    contributorId = "ARYK",
-                                    category = ContributionCategory.RECORDKEEPING,
-                                    description = "Self-approval invariant verification",
-                                    evidenceReference = "policy:1",
-                                    requestedAmount = Tgc(100),
-                                    submittedAt = 1L,
-                                ),
-                                approverId = "ARYK",
-                                authorizedMembers = ORDER.toSet(),
-                            )
-                            "FAILED"
-                        }.getOrElse { "ENFORCED" }
-                    }
-
-                    Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
-                        BasicText("LEADERSHIP & GOVERNANCE RECORD", style = geo(700, 9.sp, Orange, tracking = 1.1.sp))
-                        Spacer(Modifier.height(8.dp))
-                        WealthMetricRow("Canonical Policy Leader", policy.context.leaderPlayerId, ink)
-                        WealthMetricRow("Permanent Leadership Asset", formatTgc(policy.leadershipPremiumTgc), ink)
-                        WealthMetricRow("Championship Title Award", formatTgc(Tgc(CHAMPIONSHIP_TITLE_TGC)), ink)
-                        WealthMetricRow("Active Policy Version", "v${policy.context.policyVersion} (prospective)", ink)
-                        WealthMetricRow("Ledger Immutability", "Append-only + 1:1 reversals", ink)
-                        WealthMetricRow("Self-Approval Guard", selfApprovalCheck, Orange)
-                        Spacer(Modifier.height(10.dp))
-                        BasicText(
-                            "ARYK's leadership asset never alters match scores, win rates, or earned-wealth rankings. Strategic contributions require peer approval by a different TAIGA member before backend minting.",
-                            style = sans(400, 11.sp, ink.copy(alpha = 0.68f), line = 16.sp),
-                        )
-                    }
-                }
             }
         }
+        BackPill(onBack, Modifier.align(Alignment.BottomStart))
     }
 }
 

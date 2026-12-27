@@ -450,9 +450,9 @@ fun App(sil: Sil, art: Art) {
         if (dotsBoxesOpen) DotsBoxesScreen(who, verified) { dotsBoxesOpen = false }
         if (dailyWordOpen) DailyWordScreen(who, verified) { dailyWordOpen = false }
         if (pool3dOpen) Pool3DScreen(who, verified) { pool3dOpen = false }
-        if (signalRoomOpen) SignalRoomScreen(me = who) { signalRoomOpen = false }
-        if (wealthOpen) WealthScreen(matches = matches, me = who) { wealthOpen = false }
-        if (intelligenceOpen) IntelligenceDivisionScreen(matches = matches, me = who) { intelligenceOpen = false }
+        if (signalRoomOpen) Grow(tapAt[0]) { SignalRoomScreen(me = who) { signalRoomOpen = false } }
+        if (wealthOpen) Grow(tapAt[0]) { WealthScreen(matches = matches, me = who) { wealthOpen = false } }
+        if (intelligenceOpen) Grow(tapAt[0]) { IntelligenceDivisionScreen(matches = matches, me = who) { intelligenceOpen = false } }
         if (tour) TourScreen { tour = false }
         else if (news.isNotEmpty()) WhatsNewScreen(news) { news = emptyList() }
         if (picking) WhoDialog(

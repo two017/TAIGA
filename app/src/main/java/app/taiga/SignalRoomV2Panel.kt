@@ -219,7 +219,8 @@ fun SignalRoomV2Panel(me: String?) {
 
         Spacer(Modifier.height(16.dp))
 
-        when (activeModule) {
+        ErebusAnimatedSection(targetState = activeModule, label = "sr2-module") { currentModule ->
+        when (currentModule) {
             0 -> {
                 Column(Modifier.fillMaxWidth().border(1.dp, hair, RoundedCornerShape(12.dp)).padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -273,7 +274,7 @@ fun SignalRoomV2Panel(me: String?) {
                                     Box(
                                         Modifier.weight(1f)
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(if (highlight) Orange else ink.copy(alpha = 0.06f))
+                                            .background(rememberErebusColor(if (highlight) Orange else ink.copy(alpha = 0.06f), "ach-c-${ev.evidenceId}-${h.hypothesisId}"))
                                             .press("ach-${ev.evidenceId}-${h.hypothesisId}") {
                                                 achRatings = achRatings + ((ev.evidenceId to h.hypothesisId) to nextAchRating(rating))
                                             }
@@ -303,9 +304,7 @@ fun SignalRoomV2Panel(me: String?) {
                             BasicText("${(p * 100.0).roundToInt()}%", style = sansNum(800, 16.sp, Orange))
                         }
                         Spacer(Modifier.height(3.dp))
-                        Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(ink.copy(alpha = 0.08f))) {
-                            Box(Modifier.fillMaxWidth(p.toFloat()).fillMaxHeight().clip(CircleShape).background(Orange))
-                        }
+                        ErebusAnimatedBar(fraction = p.toFloat(), fillColor = Orange, trackColor = ink.copy(alpha = 0.08f), height = 6.dp, label = "sr2-p-$idx")
                         Spacer(Modifier.height(8.dp))
                     }
 
@@ -494,6 +493,7 @@ fun SignalRoomV2Panel(me: String?) {
                     BasicText("Note: ${decisionReview.retrospectiveNotes}", style = sans(400, 11.sp, ink.copy(alpha = 0.68f), line = 16.sp))
                 }
             }
+        }
         }
     }
 }

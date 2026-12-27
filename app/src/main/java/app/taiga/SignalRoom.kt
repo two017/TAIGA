@@ -91,7 +91,9 @@ fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
                 }
             }
 
-            if (labMode == 1) {
+            ErebusAnimatedSection(targetState = labMode, label = "signal-room-mode") { currentLabMode ->
+            Column(Modifier.fillMaxWidth()) {
+            if (currentLabMode == 1) {
                 Spacer(Modifier.height(20.dp))
                 SignalRoomV2Panel(me = me)
             } else {
@@ -136,12 +138,7 @@ fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
                         BasicText("${(value * 100.0).roundToInt()}%", style = sansNum(800, 17.sp, if (leader) Orange else ink))
                     }
                     Spacer(Modifier.height(2.dp))
-                    Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(ink.copy(alpha = 0.08f))) {
-                        Box(
-                            Modifier.fillMaxWidth(value.toFloat()).fillMaxHeight()
-                                .clip(CircleShape).background(if (leader) Orange else ink.copy(alpha = 0.52f)),
-                        )
-                    }
+                    ErebusAnimatedBar(fraction = value.toFloat(), fillColor = if (leader) Orange else ink.copy(alpha = 0.52f), trackColor = ink.copy(alpha = 0.08f), height = 7.dp, label = "sr-post-$index")
                     Spacer(Modifier.height(3.dp))
                     BasicText(
                         if (revealedCount == 0) "PRIOR  ·  ${(prior * 100.0).roundToInt()}%"
@@ -312,6 +309,8 @@ fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+            }
             }
             }
             Spacer(Modifier.height(36.dp))
