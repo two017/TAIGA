@@ -72,7 +72,7 @@ import kotlin.math.abs
 
 private const val CHAMPIONSHIP_TITLE_TGC = 500L
 
-private val WAGER_GAMES = listOf(
+internal val WAGER_GAMES = listOf(
     "ludo" to "LUDO",
     "pool" to "POOL",
     "duel" to "DUEL",
@@ -87,7 +87,7 @@ private val WAGER_GAMES = listOf(
     "digit" to "DIGIT",
 )
 
-private fun provisionalPreviewPolicy(): WealthEconomyPolicy = WealthEconomyPolicy(
+internal fun provisionalPreviewPolicy(): WealthEconomyPolicy = WealthEconomyPolicy(
     context = WealthPolicyContext(
         policyVersion = 1,
         leaderPlayerId = "ARYK",
@@ -110,7 +110,7 @@ private fun provisionalPreviewPolicy(): WealthEconomyPolicy = WealthEconomyPolic
     ),
 )
 
-private data class PreviewLedgerResult(
+internal data class PreviewLedgerResult(
     val entries: List<WealthTransaction>,
     val settledMatches: Int,
     val skippedMatches: Int,
@@ -142,7 +142,7 @@ private fun normalizeArchiveMatchForPreview(match: LoggedMatch, index: Int): Log
     return match.copy(id = safeId, order = normalizedOrder)
 }
 
-private fun mergeWagerPools(local: List<WagerPool>, cloud: List<WagerPool>): List<WagerPool> {
+internal fun mergeWagerPools(local: List<WagerPool>, cloud: List<WagerPool>): List<WagerPool> {
     val map = LinkedHashMap<String, WagerPool>()
     local.forEach { map[it.poolId] = it }
     cloud.forEach { c ->
@@ -168,7 +168,7 @@ private fun mergeWagerPools(local: List<WagerPool>, cloud: List<WagerPool>): Lis
     return map.values.sortedByDescending { it.createdAt }
 }
 
-private fun buildPreviewLedger(
+internal fun buildPreviewLedger(
     archiveMatches: List<LoggedMatch>,
     wagerPools: List<WagerPool>,
     policy: WealthEconomyPolicy,
@@ -307,8 +307,8 @@ private fun buildPreviewLedger(
     )
 }
 
-private fun formatTgc(value: Tgc): String = "%,d TGC".format(value.value)
-private fun formatSignedTgc(value: Tgc): String = (if (value.value > 0L) "+" else "") + formatTgc(value)
+internal fun formatTgc(value: Tgc): String = "%,d TGC".format(value.value)
+internal fun formatSignedTgc(value: Tgc): String = (if (value.value > 0L) "+" else "") + formatTgc(value)
 
 @Composable
 fun WealthScreen(
@@ -411,7 +411,7 @@ fun WealthScreen(
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 BasicText("TAIGA  /  EREBUS WEALTH", style = geo(700, 9.sp, Orange, tracking = 1.5.sp))
-                BasicText("v1.5.1", style = geo(600, 8.sp, ink.copy(alpha = 0.5f), tracking = 1.sp))
+                BasicText("v1.5.2", style = geo(600, 8.sp, ink.copy(alpha = 0.5f), tracking = 1.sp))
             }
 
             Spacer(Modifier.height(16.dp))

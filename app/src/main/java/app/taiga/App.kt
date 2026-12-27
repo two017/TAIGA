@@ -453,6 +453,26 @@ fun App(sil: Sil, art: Art) {
         if (signalRoomOpen) Grow(tapAt[0]) { SignalRoomScreen(me = who) { signalRoomOpen = false } }
         if (wealthOpen) Grow(tapAt[0]) { WealthScreen(matches = matches, me = who) { wealthOpen = false } }
         if (intelligenceOpen) Grow(tapAt[0]) { IntelligenceDivisionScreen(matches = matches, me = who) { intelligenceOpen = false } }
+        val liveWagerGame = run {
+            val openGame = game
+            when {
+                wealthOpen || signalRoomOpen || intelligenceOpen -> null
+                pool3dOpen || bloobPool -> "pool"
+                HandLive.open -> "handc"
+                dotsBoxesOpen -> "dots"
+                dailyWordOpen -> "digit"
+                openGame != null && openGame in GAME_META -> openGame
+                else -> null
+            }
+        }
+        if (liveWagerGame != null) {
+            LiveWagerOverlay(
+                activeGameKey = liveWagerGame,
+                matches = matches,
+                me = who,
+                onOpenFullWealth = { wealthOpen = true },
+            )
+        }
         if (tour) TourScreen { tour = false }
         else if (news.isNotEmpty()) WhatsNewScreen(news) { news = emptyList() }
         if (picking) WhoDialog(
