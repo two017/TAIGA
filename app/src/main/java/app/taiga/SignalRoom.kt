@@ -35,7 +35,8 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 @Composable
-fun SignalRoomScreen(onBack: () -> Unit) {
+fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
+    var labMode by remember { mutableIntStateOf(0) }
     BackHandler(onBack = onBack)
 
     var caseIndex by remember { mutableIntStateOf(0) }
@@ -72,6 +73,28 @@ fun SignalRoomScreen(onBack: () -> Unit) {
                 style = sans(500, 14.sp, ink.copy(alpha = 0.72f), line = 19.sp),
             )
 
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf("TRAINING (3 CASES)", "SIGNAL ROOM 2.0").forEachIndexed { idx, label ->
+                    val active = labMode == idx
+                    Box(
+                        Modifier.weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) ink else ink.copy(alpha = 0.05f))
+                            .border(1.dp, if (active) ink else hair, RoundedCornerShape(8.dp))
+                            .press("signal-mode-$idx") { labMode = idx }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(label, style = geo(700, 8.5.sp, if (active) bg else ink, tracking = 0.9.sp))
+                    }
+                }
+            }
+
+            if (labMode == 1) {
+                Spacer(Modifier.height(20.dp))
+                SignalRoomV2Panel(me = me)
+            } else {
             Spacer(Modifier.height(22.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 SIGNAL_CASES.forEachIndexed { index, item ->
@@ -289,6 +312,7 @@ fun SignalRoomScreen(onBack: () -> Unit) {
                         )
                     }
                 }
+            }
             }
             Spacer(Modifier.height(36.dp))
         }
