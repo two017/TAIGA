@@ -375,6 +375,140 @@ class PhysicsWorldTest {
     }
 
     @Test
+    fun equalMassDynamicBoxesExchangeVelocitiesInHeadOnElasticCollision() {
+        val material = Material(1.0, 0.0)
+        val a = Body.dynamic(
+            id = 10, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(-0.05, 2.0), velocity = Vec2(1.0, 0.0),
+        )
+        val b = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(0.05, 2.0), velocity = Vec2(-1.0, 0.0),
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(a, b)),
+        ))
+        assertEquals(-1.0, next.bodies.first { it.id == 10 }.velocity.x, 1e-9)
+        assertEquals(1.0, next.bodies.first { it.id == 20 }.velocity.x, 1e-9)
+    }
+
+    @Test
+    fun offCentreDynamicBoxCollisionTransfersAngularVelocity() {
+        val material = Material(0.8, 0.4)
+        val a = Body.dynamic(
+            id = 10, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(-0.05, 0.0), velocity = Vec2(1.0, 0.0),
+        )
+        val b = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(0.05, 0.02), velocity = Vec2(-1.0, 0.0),
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(a, b)),
+        ))
+        assertTrue(abs(next.bodies.first { it.id == 10 }.angularVelocity) > 0.0)
+        assertTrue(abs(next.bodies.first { it.id == 20 }.angularVelocity) > 0.0)
+    }
+
+    @Test
+    fun dynamicBoxReboundsFromStaticOrientedBox() {
+        val material = Material(1.0, 0.0)
+        val moving = Body.dynamic(
+            id = 1, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(-0.10, 2.0), velocity = Vec2(1.0, 0.0),
+        )
+        val wall = Body.static(
+            id = 2, shape = Box(0.05, 0.5), material = material,
+            position = Vec2(0.0, 2.0), rotation = Rotation.IDENTITY,
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(wall, moving)),
+        ))
+        assertTrue("Dynamic box should rebound from the static oriented box", next.bodies.first { it.id == 1 }.velocity.x < 0.0)
+    }
+
+    @Test
+    fun speculativeDynamicBoxImpactReboundsWithinTheTick() {
+        val material = Material(1.0, 0.0)
+        val a = Body.dynamic(
+            id = 10, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(-0.13, 2.0), velocity = Vec2(19.9, 0.0),
+        )
+        val b = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(0.13, 2.0), velocity = Vec2(-19.9, 0.0),
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(a, b)),
+        ))
+        assertTrue(next.bodies.first { it.id == 10 }.velocity.x < -19.8)
+        assertTrue(next.bodies.first { it.id == 20 }.velocity.x > 19.8)
+    }
+
+    @Test
+    fun overlappingDynamicBoxesAreSeparatedByBoundedProjection() {
+        val material = Material(0.0, 0.0)
+        val a = Body.dynamic(
+            id = 10, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(-0.045, 2.0),
+        )
+        val b = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(0.045, 2.0),
+        )
+        val next = advance(PhysicsWorld.create(
+            Scenario(SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(a, b)),
+        ))
+        val separation = next.bodies.first { it.id == 20 }.position.x -
+            next.bodies.first { it.id == 10 }.position.x
+        assertTrue("Projection should remove the 0.01 m overlap", separation >= 0.099)
+        assertTrue("Projection must respect its per-tick correction limit", separation <= 0.101)
+    }
+
+    @Test
+    fun dynamicBoxPairReplayIsDeterministic() {
+        val material = Material(0.7, 0.3)
+        val first = Body.dynamic(
+            id = 10, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(-0.05, 2.0), velocity = Vec2(1.0, 0.0),
+        )
+        val second = Body.dynamic(
+            id = 20, shape = Box(0.05, 0.05), material = material, mass = 1.0,
+            position = Vec2(0.05, 2.02), velocity = Vec2(-1.0, 0.0),
+        )
+        var a = PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(first, second),
+        ))
+        var b = PhysicsWorld.create(Scenario(
+            SCENARIO_SCHEMA_VERSION, ChaosRuleset.MVP.engineVersion, bodies = listOf(second, first),
+        ))
+        repeat(120) {
+            a = advance(a)
+            b = advance(b)
+        }
+        assertEquals(a.stateHash(), b.stateHash())
+        assertEquals(a.bodies, b.bodies)
+    }
+
+    @Test
+    fun mixedDynamicCircleAndBoxShapesAreRejectedExplicitly() {
+        val material = Material(0.0, 0.0)
+        val circle = Body.dynamic(1, Circle(0.05), material, 1.0, position = Vec2(-1.0, 2.0))
+        val box = Body.dynamic(2, Box(0.05, 0.05), material, 1.0, position = Vec2(1.0, 2.0))
+        val scenario = Scenario(
+            SCENARIO_SCHEMA_VERSION,
+            ChaosRuleset.MVP.engineVersion,
+            bodies = listOf(circle, box),
+        )
+        try {
+            PhysicsWorld.create(scenario)
+            throw AssertionError("Mixed dynamic collision families must be rejected, not ignored")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("cannot mix dynamic circles and dynamic boxes"))
+        }
+    }
+
+    @Test
     fun differentTicksProduceDifferentCommittedStateHashes() {
         val initial = world()
         val once = advance(initial)

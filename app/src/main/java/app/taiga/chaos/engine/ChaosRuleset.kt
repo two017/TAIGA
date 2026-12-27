@@ -23,13 +23,13 @@ data class ChaosRuleset(
     val maxCorrectionPerBodyPerTick: Double = MAX_CORRECTION_PER_BODY_PER_TICK,
     val maxResidualPenetration: Double = MAX_RESIDUAL_PENETRATION,
     val integratorId: String = "half-gravity-kick-contact-drift-half-kick-v1",
-    val collisionId: String = "circle-circle-and-circle-oriented-box-v3",
-    val solverId: String = "sequential-normal-friction-impulse-v1",
+    val collisionId: String = "circle-circle-circle-oriented-box-and-box-pairs-v4",
+    val solverId: String = "sequential-contact-point-normal-friction-angular-impulse-v2",
     val rotationId: String = "taylor-2-substeps-0.25-rad-v1",
     val speculativeMarginId: String = "pair-max-linear-plus-angular-sweep-plus-epsilon-v1",
     val materialCombineId: String = "restitution-max-friction-geometric-mean-v1",
-    val contactOrderId: String = "circle-body-id-then-oriented-box-body-id-followed-by-circle-pairs-v3",
-    val projectionId: String = "bounded-oriented-box-and-circle-pair-position-projection-v3",
+    val contactOrderId: String = "circle-box-then-circle-pair-then-box-pair-body-id-order-v4",
+    val projectionId: String = "bounded-oriented-circle-box-circle-pair-and-box-pair-projection-v4",
 ) {
     init {
         require(schemaVersion == 1)
