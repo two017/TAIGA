@@ -255,5 +255,122 @@ service cloud.firestore {
       allow update: if isMember() && (onlyAddsEvents() || loggerGrew() || agreedEdit());
       allow delete: if isMember() && agreed('delete_' + id, 2);
     }
+    // ---- EREBUS: Wealth (authoritative ledger & projections are backend-only) ----
+    match /wealthPolicies/{policyVersion} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+
+    match /wealthLedger/{transactionId} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+
+    match /wealthBalances/{playerId} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+
+    match /wealthAchievements/{achievementId} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+
+    // Peer verification for Wealth settlement: a second member confirms a logged match (no self-confirmation).
+    match /matchVerifications/{matchId} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && exists(/databases/$(database)/documents/matches/$(matchId))
+        && me() != get(/databases/$(database)/documents/matches/$(matchId)).data.by
+        && request.resource.data.keys().hasOnly(['matchId', 'confirmedBy', 'confirmedAt', 'status'])
+        && request.resource.data.matchId == matchId
+        && request.resource.data.confirmedBy == me()
+        && request.resource.data.confirmedAt is int && request.resource.data.confirmedAt > 0
+        && request.resource.data.status == 'PEER_CONFIRMED';
+      allow update, delete: if false;
+    }
+
+    // Strategic contributions: submitter creates PENDING with empty approvals; only another member may approve.
+    match /wealthContributions/{requestId} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly([
+          'contributorId', 'category', 'description', 'evidenceReference',
+          'requestedAmount', 'submittedAt', 'status', 'approvals'
+        ])
+        && request.resource.data.contributorId == me()
+        && request.resource.data.category in ['ORGANISATION', 'RECORDKEEPING', 'STRATEGIC_SUPPORT', 'OTHER']
+        && request.resource.data.description is string
+        && request.resource.data.description.size() >= 1 && request.resource.data.description.size() <= 500
+        && request.resource.data.evidenceReference is string
+        && request.resource.data.evidenceReference.size() >= 1 && request.resource.data.evidenceReference.size() <= 300
+        && request.resource.data.requestedAmount is int && request.resource.data.requestedAmount > 0
+        && request.resource.data.submittedAt is int && request.resource.data.submittedAt > 0
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.approvals is map && request.resource.data.approvals.size() == 0;
+      allow update: if isMember()
+        && resource.data.status == 'PENDING'
+        && me() != resource.data.contributorId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvals'])
+        && request.resource.data.approvals.diff(resource.data.approvals).affectedKeys().hasOnly([me()])
+        && request.resource.data.approvals[me()] == true;
+      allow delete: if false;
+    }
+
+    // ---- EREBUS: Intelligence Division (backend writes outputs; private dossiers scoped to subject) ----
+    match /playerStatistics/{playerId} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+
+    match /playerIntelligence/{playerId} {
+      allow read: if isMember() && playerId == me();
+      allow write: if false;
+    }
+
+    match /intelligenceJobs/{jobId} {
+      allow read: if isMember()
+        && (resource.data.requestedBy == me() || resource.data.subjectPlayerId == me());
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly([
+          'requestedBy', 'subjectPlayerId', 'matchId', 'agent', 'task', 'status', 'createdAt'
+        ])
+        && request.resource.data.requestedBy == me()
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.createdAt is int && request.resource.data.createdAt > 0;
+      allow update, delete: if false;
+    }
+
+    match /intelligenceFindings/{findingId} {
+      allow read: if isMember()
+        && (resource.data.visibility == 'group' || resource.data.subjectPlayerId == me());
+      allow write: if false;
+    }
+
+    // ---- EREBUS: Signal Room 2.0 Forecasts (immutable after submission; backend resolves) ----
+    match /forecasts/{forecastId} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly([
+          'caseId', 'authorId', 'question', 'outcomes', 'probabilities',
+          'resolutionCondition', 'dueAt', 'submittedAt', 'frozenVersion', 'scoringMode', 'status'
+        ])
+        && request.resource.data.authorId == me()
+        && (request.resource.data.caseId == null || request.resource.data.caseId is string)
+        && request.resource.data.question is string
+        && request.resource.data.question.size() >= 1 && request.resource.data.question.size() <= 400
+        && request.resource.data.resolutionCondition is string
+        && request.resource.data.resolutionCondition.size() >= 1 && request.resource.data.resolutionCondition.size() <= 400
+        && request.resource.data.status == 'FROZEN'
+        && request.resource.data.frozenVersion == 1
+        && request.resource.data.scoringMode in ['BINARY_EVENT', 'MULTICLASS_VECTOR']
+        && request.resource.data.outcomes is list && request.resource.data.outcomes.size() >= 2
+        && request.resource.data.probabilities is list
+        && request.resource.data.probabilities.size() == request.resource.data.outcomes.size()
+        && request.resource.data.submittedAt is int && request.resource.data.dueAt is int
+        && request.resource.data.dueAt > request.resource.data.submittedAt;
+      allow update, delete: if false;
+    }
+
   }
 }
