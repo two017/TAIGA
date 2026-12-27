@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sqrt
 
 class PhysicsWorldTest {
     private fun world(
@@ -249,6 +250,122 @@ class PhysicsWorldTest {
     fun circlePairReplayIsDeterministic() {
         var first = circlePairWorld(restitution = 0.7, friction = 0.4)
         var second = circlePairWorld(restitution = 0.7, friction = 0.4)
+        repeat(120) {
+            first = advance(first)
+            second = advance(second)
+        }
+        assertEquals(first.stateHash(), second.stateHash())
+        assertEquals(first.bodies, second.bodies)
+    }
+
+    private fun orientedBoxWorld(
+        circlePosition: Vec2,
+        circleVelocity: Vec2,
+        boxRotation: Rotation,
+        restitution: Double = 1.0,
+        friction: Double = 0.0,
+    ): PhysicsWorld {
+        val ball = Body.dynamic(
+            id = 1,
+            shape = Circle(0.05),
+            material = Material(restitution, friction),
+            mass = 1.0,
+            position = circlePosition,
+            velocity = circleVelocity,
+        )
+        val box = Body.static(
+            id = 2,
+            shape = Box(0.5, 0.1),
+            material = Material(restitution, friction),
+            position = Vec2.ZERO,
+            rotation = boxRotation,
+        )
+        return PhysicsWorld.create(
+            Scenario(
+                schemaVersion = SCENARIO_SCHEMA_VERSION,
+                engineVersion = ChaosRuleset.MVP.engineVersion,
+                bodies = listOf(box, ball),
+            ),
+        )
+    }
+
+    @Test
+    fun circleBouncesFromSideOfNinetyDegreeOrientedRectangle() {
+        val result = advance(
+            orientedBoxWorld(
+                circlePosition = Vec2(0.15, 0.0),
+                circleVelocity = Vec2(-1.0, 0.0),
+                boxRotation = Rotation(0.0, 1.0),
+            ),
+        )
+        val ball = result.bodies.first { it.id == 1 }
+        assertTrue("Expected the circle to rebound away from the rotated side", ball.velocity.x > 0.9)
+        assertTrue("The side contact should not introduce material penetration", ball.position.x >= 0.149)
+    }
+
+    @Test
+    fun circleBouncesFromCornerOfFortyFiveDegreeRectangle() {
+        val rootHalf = sqrt(0.5)
+        // The local corner normal (1, 1) rotated by 45 degrees points upward in world space.
+        val normal = Vec2(0.0, 1.0)
+        val localCenter = Vec2(0.5 + 0.05 * rootHalf, 0.1 + 0.05 * rootHalf)
+        val worldCenter = Vec2(
+            localCenter.x * rootHalf - localCenter.y * rootHalf,
+            localCenter.x * rootHalf + localCenter.y * rootHalf,
+        )
+        val result = advance(
+            orientedBoxWorld(
+                circlePosition = worldCenter,
+                circleVelocity = normal * -2.0 + Vec2(-normal.y, normal.x),
+                boxRotation = Rotation(rootHalf, rootHalf),
+                friction = 0.8,
+            ),
+        )
+        val ball = result.bodies.first { it.id == 1 }
+        assertTrue("Corner contact should reverse the incoming normal velocity", ball.velocity.dot(normal) > 1.8)
+        assertTrue("Off-centre friction should transfer angular velocity", abs(ball.angularVelocity) > 0.0)
+    }
+
+    @Test
+    fun predictedImpactUsesTheOrientedBoxContactNormal() {
+        val result = advance(
+            orientedBoxWorld(
+                circlePosition = Vec2(0.19, 0.0),
+                circleVelocity = Vec2(-12.0, 0.0),
+                boxRotation = Rotation(0.0, 1.0),
+            ),
+        )
+        val ball = result.bodies.first { it.id == 1 }
+        assertTrue("Predicted side impact should rebound along the oriented normal", ball.velocity.x > 11.0)
+    }
+
+    @Test
+    fun shallowOverlapIsProjectedAwayFromOrientedBoxFace() {
+        val result = advance(
+            orientedBoxWorld(
+                circlePosition = Vec2(0.14, 0.0),
+                circleVelocity = Vec2.ZERO,
+                boxRotation = Rotation(0.0, 1.0),
+                restitution = 0.0,
+            ),
+        )
+        val ball = result.bodies.first { it.id == 1 }
+        assertTrue("Projection should move the circle outside the rotated box", ball.position.x > 0.149)
+        assertTrue("Projection should not move the circle through the box", ball.position.x < 0.151)
+    }
+
+    @Test
+    fun orientedBoxContactReplayIsDeterministic() {
+        val rootHalf = sqrt(0.5)
+        val initial = orientedBoxWorld(
+            circlePosition = Vec2(0.0, 0.4),
+            circleVelocity = Vec2(0.7, -1.0),
+            boxRotation = Rotation(rootHalf, rootHalf),
+            restitution = 0.65,
+            friction = 0.4,
+        )
+        var first = initial
+        var second = initial
         repeat(120) {
             first = advance(first)
             second = advance(second)
