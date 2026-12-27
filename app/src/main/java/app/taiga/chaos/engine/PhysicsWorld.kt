@@ -58,6 +58,9 @@ class PhysicsWorld private constructor(
     /** Separate hash for cumulative diagnostics; it cannot alter the physical state hash. */
     fun diagnosticHash(): String = StateHash.sha256EnergyLedger(energyLedger)
 
+    /** Captures this committed running state for deterministic restore and continuation. */
+    fun snapshot(): PhysicsSnapshot = PhysicsSnapshot.capture(this)
+
     /** A failed world is terminal: subsequent calls return the same failure and state. */
     fun step(): StepResult {
         val existingFailure = (status as? WorldStatus.Failed)?.failure
@@ -886,6 +889,17 @@ class PhysicsWorld private constructor(
                 return ruleset.maxLinearSpeed * ruleset.fixedDt + rotationSweep
             }
             return displacement(a) + displacement(b) + ruleset.speculativeEpsilon
+        }
+
+        internal fun restore(
+            tick: Long,
+            bodies: List<Body>,
+            ruleset: ChaosRuleset,
+            energyLedger: EnergyLedger,
+        ): PhysicsWorld {
+            require(bodies.any { !it.isStatic })
+            require(bodies.none { it.isStatic && it.shape !is Shape.Box })
+            return PhysicsWorld(tick, bodies, ruleset, WorldStatus.Running, energyLedger)
         }
 
         /** Dynamic circles collide with circles and boxes; dynamic boxes collide with static or dynamic boxes. */

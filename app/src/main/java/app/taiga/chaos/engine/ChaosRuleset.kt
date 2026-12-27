@@ -1,6 +1,8 @@
 package app.taiga.chaos.engine
 
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.DataOutputStream
 
 /** Versioned physics constants and algorithm identifiers bound to every scenario hash. */
@@ -89,6 +91,88 @@ data class ChaosRuleset(
 
     companion object {
         val MVP = ChaosRuleset()
+
+        /** Strict inverse of canonicalBytes; rejects unknown versions, trailing bytes, and noncanonical values. */
+        fun fromCanonicalBytes(bytes: ByteArray): ChaosRuleset {
+            require(bytes.size <= 16_384) { "Ruleset encoding is too large" }
+            val input = DataInputStream(ByteArrayInputStream(bytes))
+            val magic = ByteArray("CHAOS-WORKSHOP-RULESET".length)
+            input.readFully(magic)
+            require(magic.toString(Charsets.US_ASCII) == "CHAOS-WORKSHOP-RULESET") { "Invalid ruleset magic" }
+            val schemaVersion = input.readInt()
+            val engineVersion = readString(input)
+            val fixedDt = readDouble(input)
+            val gravityMagnitude = readDouble(input)
+            val maxLinearSpeed = readDouble(input)
+            val maxAngularSpeed = readDouble(input)
+            val maxAngularDisplacement = readDouble(input)
+            val maxAngularSubstep = readDouble(input)
+            val maxCornerRadius = readDouble(input)
+            val speculativeEpsilon = readDouble(input)
+            val restitutionThreshold = readDouble(input)
+            val velocityIterations = input.readInt()
+            val positionIterations = input.readInt()
+            val positionSlop = readDouble(input)
+            val maxCorrectionPerContactPerIteration = readDouble(input)
+            val maxCorrectionPerBodyPerTick = readDouble(input)
+            val maxResidualPenetration = readDouble(input)
+            val integratorId = readString(input)
+            val collisionId = readString(input)
+            val solverId = readString(input)
+            val rotationId = readString(input)
+            val speculativeMarginId = readString(input)
+            val materialCombineId = readString(input)
+            val contactOrderId = readString(input)
+            val projectionId = readString(input)
+            require(input.read() == -1) { "Trailing ruleset bytes" }
+            val decoded = ChaosRuleset(
+                schemaVersion = schemaVersion,
+                engineVersion = engineVersion,
+                fixedDt = fixedDt,
+                gravityMagnitude = gravityMagnitude,
+                maxLinearSpeed = maxLinearSpeed,
+                maxAngularSpeed = maxAngularSpeed,
+                maxAngularDisplacement = maxAngularDisplacement,
+                maxAngularSubstep = maxAngularSubstep,
+                maxCornerRadius = maxCornerRadius,
+                speculativeEpsilon = speculativeEpsilon,
+                restitutionThreshold = restitutionThreshold,
+                velocityIterations = velocityIterations,
+                positionIterations = positionIterations,
+                positionSlop = positionSlop,
+                maxCorrectionPerContactPerIteration = maxCorrectionPerContactPerIteration,
+                maxCorrectionPerBodyPerTick = maxCorrectionPerBodyPerTick,
+                maxResidualPenetration = maxResidualPenetration,
+                integratorId = integratorId,
+                collisionId = collisionId,
+                solverId = solverId,
+                rotationId = rotationId,
+                speculativeMarginId = speculativeMarginId,
+                materialCombineId = materialCombineId,
+                contactOrderId = contactOrderId,
+                projectionId = projectionId,
+            )
+            require(decoded.canonicalBytes().contentEquals(bytes)) { "Ruleset encoding is not canonical" }
+            return decoded
+        }
+
+        private fun readString(input: DataInputStream): String {
+            val length = input.readInt()
+            require(length in 1..4096) { "Invalid ruleset string length" }
+            val bytes = ByteArray(length)
+            input.readFully(bytes)
+            return bytes.toString(Charsets.UTF_8)
+        }
+
+        private fun readDouble(input: DataInputStream): Double {
+            val bits = input.readLong()
+            val value = java.lang.Double.longBitsToDouble(bits)
+            require(value.isFinite() && writeBits(value) == bits) { "Noncanonical ruleset double" }
+            return value
+        }
+
+        private fun writeBits(value: Double): Long =
+            java.lang.Double.doubleToRawLongBits(if (value == 0.0) 0.0 else value)
 
         private fun writeString(out: DataOutputStream, value: String) {
             val bytes = value.toByteArray(Charsets.UTF_8)
