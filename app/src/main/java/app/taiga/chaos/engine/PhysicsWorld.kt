@@ -35,8 +35,8 @@ sealed interface StepResult {
 
 /**
  * Immutable fixed-step world for the first playable physics slice.
- * Supported contacts: dynamic circle-circle pairs and dynamic circles against static oriented boxes.
- * Other bodies may free-fly, but unsupported collision pairs are not silently approximated.
+ * Supported contacts: dynamic circle-circle, circle-static-box, and box-box pairs.
+ * Dynamic circles and dynamic boxes cannot coexist in one run until mixed-shape contacts exist.
  */
 class PhysicsWorld private constructor(
     val tick: Long,
@@ -102,9 +102,11 @@ class PhysicsWorld private constructor(
 
         val contacts = generateBoxContacts(motions)
         val circleContacts = generateCircleContacts(motions)
+        val boxPairContacts = generateBoxPairContacts(motions)
         repeat(ruleset.velocityIterations) {
             contacts.forEach { contact -> solveContact(contact, motions) }
             circleContacts.forEach { contact -> solveCircleContact(contact, motions) }
+            boxPairContacts.forEach { contact -> solveBoxPairContact(contact, motions) }
         }
 
         bodies.forEachIndexed { index, body ->
@@ -127,6 +129,7 @@ class PhysicsWorld private constructor(
 
         applyBoxPositionProjection(contacts, positions)
         applyCirclePositionProjection(circleContacts, positions)
+        applyBoxPairPositionProjection(boxPairContacts, positions, rotations)
 
         // Second half-kick. A resting contact intentionally carries the documented -g*dt/2 boundary velocity.
         bodies.forEachIndexed { index, body ->
@@ -272,6 +275,157 @@ class PhysicsWorld private constructor(
         motion.vx += tangentImpulse.x * circle.inverseMass
         motion.vy += tangentImpulse.y * circle.inverseMass
         motion.omega += arm.cross(tangentImpulse) * circle.inverseInertia
+    }
+
+    /**
+     * Oriented box pairs include dynamic-vs-static and dynamic-vs-dynamic contacts.
+     * The SAT axis order is A-X, A-Y, B-X, B-Y; ties retain the first axis.
+     */
+    private fun generateBoxPairContacts(motions: List<MutableMotion>): List<BoxPairContact> {
+        val result = mutableListOf<BoxPairContact>()
+        for (aIndex in bodies.indices) {
+            val a = bodies[aIndex]
+            if (a.shape !is Shape.Box) continue
+            for (bIndex in aIndex + 1 until bodies.size) {
+                val b = bodies[bIndex]
+                if (b.shape !is Shape.Box || (a.isStatic && b.isStatic)) continue
+                val geometry = boxBoxGeometry(a.position, a.rotation, b.position, b.rotation, a.shape, b.shape)
+                if (geometry.gap > speculativeMargin(a, b, ruleset)) continue
+
+                val armA = geometry.point - a.position
+                val armB = geometry.point - b.position
+                val relative = pointVelocity(motions[bIndex], armB) - pointVelocity(motions[aIndex], armA)
+                val incomingNormalVelocity = relative.dot(geometry.normal)
+                val restitution = max(a.material.restitution, b.material.restitution)
+                val friction = sqrt(a.material.friction * b.material.friction)
+                val predictedImpact = geometry.gap > 0.0 &&
+                    incomingNormalVelocity < -ruleset.restitutionThreshold &&
+                    geometry.gap + incomingNormalVelocity * ruleset.fixedDt <= 0.0
+                val actualContact = geometry.gap <= 0.0
+                val target = when {
+                    actualContact && incomingNormalVelocity < -ruleset.restitutionThreshold ->
+                        -restitution * incomingNormalVelocity
+                    actualContact -> 0.0
+                    predictedImpact && restitution > 0.0 -> -restitution * incomingNormalVelocity
+                    else -> -geometry.gap / ruleset.fixedDt
+                }
+                result += BoxPairContact(
+                    aIndex = aIndex,
+                    bIndex = bIndex,
+                    normal = geometry.normal,
+                    gap = geometry.gap,
+                    targetNormalVelocity = target,
+                    friction = friction,
+                    frictionEnabled = actualContact || predictedImpact,
+                    armA = armA,
+                    armB = armB,
+                )
+            }
+        }
+        return result.sortedWith(compareBy<BoxPairContact> { bodies[it.aIndex].id }.thenBy { bodies[it.bIndex].id })
+    }
+
+    private fun boxBoxGeometry(
+        positionA: Vec2,
+        rotationA: Rotation,
+        positionB: Vec2,
+        rotationB: Rotation,
+        shapeA: Shape,
+        shapeB: Shape,
+    ): BoxPairGeometry {
+        val a = shapeA as Shape.Box
+        val b = shapeB as Shape.Box
+        val axisAX = rotate(Vec2(1.0, 0.0), rotationA)
+        val axisAY = rotate(Vec2(0.0, 1.0), rotationA)
+        val axisBX = rotate(Vec2(1.0, 0.0), rotationB)
+        val axisBY = rotate(Vec2(0.0, 1.0), rotationB)
+        val axes = listOf(axisAX, axisAY, axisBX, axisBY)
+        val delta = positionB - positionA
+
+        fun radius(shape: Shape.Box, rotation: Rotation, axis: Vec2): Double {
+            val x = rotate(Vec2(1.0, 0.0), rotation)
+            val y = rotate(Vec2(0.0, 1.0), rotation)
+            return shape.hx * abs(axis.dot(x)) + shape.hy * abs(axis.dot(y))
+        }
+
+        var selectedAxis = axes.first()
+        var selectedSignedDistance = delta.dot(selectedAxis)
+        var selectedSeparation = abs(selectedSignedDistance) - radius(a, rotationA, selectedAxis) - radius(b, rotationB, selectedAxis)
+        for (axisIndex in 1 until axes.size) {
+            val axis = axes[axisIndex]
+            val signedDistance = delta.dot(axis)
+            val separation = abs(signedDistance) - radius(a, rotationA, axis) - radius(b, rotationB, axis)
+            // The largest separating projection is the conservative gap; while overlapping,
+            // the largest (least negative) projection is the minimum-penetration axis.
+            if (separation > selectedSeparation) {
+                selectedAxis = axis
+                selectedSignedDistance = signedDistance
+                selectedSeparation = separation
+            }
+        }
+        val normal = if (selectedSignedDistance >= 0.0) selectedAxis else -selectedAxis
+        val tangent = Vec2(-normal.y, normal.x)
+        val radiusAN = radius(a, rotationA, normal)
+        val radiusBN = radius(b, rotationB, normal)
+        val faceA = positionA.dot(normal) + radiusAN
+        val faceB = positionB.dot(normal) - radiusBN
+        val radiusAT = radius(a, rotationA, tangent)
+        val radiusBT = radius(b, rotationB, tangent)
+        val centerAT = positionA.dot(tangent)
+        val centerBT = positionB.dot(tangent)
+        val overlapLow = max(centerAT - radiusAT, centerBT - radiusBT)
+        val overlapHigh = min(centerAT + radiusAT, centerBT + radiusBT)
+        val tangentCoordinate = if (overlapLow <= overlapHigh) {
+            0.5 * (overlapLow + overlapHigh)
+        } else {
+            0.5 * (centerAT + centerBT)
+        }
+        val point = normal * (0.5 * (faceA + faceB)) + tangent * tangentCoordinate
+        return BoxPairGeometry(normal, selectedSeparation, point)
+    }
+
+    private fun pointVelocity(motion: MutableMotion, arm: Vec2): Vec2 = Vec2(
+        motion.vx - motion.omega * arm.y,
+        motion.vy + motion.omega * arm.x,
+    )
+
+    private fun solveBoxPairContact(contact: BoxPairContact, motions: MutableList<MutableMotion>) {
+        val a = bodies[contact.aIndex]
+        val b = bodies[contact.bIndex]
+        val motionA = motions[contact.aIndex]
+        val motionB = motions[contact.bIndex]
+        val normal = contact.normal
+        val tangent = Vec2(-normal.y, normal.x)
+        val armA = contact.armA
+        val armB = contact.armB
+        val normalLeverA = armA.cross(normal)
+        val normalLeverB = armB.cross(normal)
+        val normalMass = a.inverseMass + b.inverseMass +
+            normalLeverA * normalLeverA * a.inverseInertia +
+            normalLeverB * normalLeverB * b.inverseInertia
+        if (normalMass <= 0.0) return
+        val normalSpeed = (pointVelocity(motionB, armB) - pointVelocity(motionA, armA)).dot(normal)
+        val oldNormalImpulse = contact.normalImpulse
+        val proposedNormalImpulse = oldNormalImpulse +
+            (contact.targetNormalVelocity - normalSpeed) / normalMass
+        contact.normalImpulse = max(0.0, proposedNormalImpulse)
+        val normalDelta = contact.normalImpulse - oldNormalImpulse
+        applyPairImpulse(a, b, motionA, motionB, armA, armB, normal * normalDelta)
+
+        if (!contact.frictionEnabled || contact.normalImpulse <= 0.0 || contact.friction <= 0.0) return
+        val tangentLeverA = armA.cross(tangent)
+        val tangentLeverB = armB.cross(tangent)
+        val tangentMass = a.inverseMass + b.inverseMass +
+            tangentLeverA * tangentLeverA * a.inverseInertia +
+            tangentLeverB * tangentLeverB * b.inverseInertia
+        if (tangentMass <= 0.0) return
+        val tangentSpeed = (pointVelocity(motionB, armB) - pointVelocity(motionA, armA)).dot(tangent)
+        val oldTangentImpulse = contact.tangentImpulse
+        val proposedTangentImpulse = oldTangentImpulse - tangentSpeed / tangentMass
+        val frictionLimit = contact.friction * contact.normalImpulse
+        contact.tangentImpulse = proposedTangentImpulse.coerceIn(-frictionLimit, frictionLimit)
+        val tangentDelta = contact.tangentImpulse - oldTangentImpulse
+        applyPairImpulse(a, b, motionA, motionB, armA, armB, tangent * tangentDelta)
     }
 
     /** Dynamic circle-circle contacts are generated in stable body-ID pair order. */
@@ -463,6 +617,51 @@ class PhysicsWorld private constructor(
         }
     }
 
+    private fun applyBoxPairPositionProjection(
+        contacts: List<BoxPairContact>,
+        positions: MutableList<Vec2>,
+        rotations: List<Rotation>,
+    ) {
+        val correctionByBody = mutableMapOf<Int, Double>()
+        repeat(ruleset.positionIterations) {
+            contacts.forEach { contact ->
+                val a = bodies[contact.aIndex]
+                val b = bodies[contact.bIndex]
+                val geometry = boxBoxGeometry(
+                    positions[contact.aIndex], rotations[contact.aIndex],
+                    positions[contact.bIndex], rotations[contact.bIndex], a.shape, b.shape,
+                )
+                val penetration = max(0.0, -geometry.gap - ruleset.positionSlop)
+                if (penetration <= 0.0) return@forEach
+                val inverseMassSum = a.inverseMass + b.inverseMass
+                if (inverseMassSum <= 0.0) return@forEach
+                val usedA = correctionByBody[a.id] ?: 0.0
+                val usedB = correctionByBody[b.id] ?: 0.0
+                val remainingA = max(0.0, ruleset.maxCorrectionPerBodyPerTick - usedA)
+                val remainingB = max(0.0, ruleset.maxCorrectionPerBodyPerTick - usedB)
+                if (remainingA <= 0.0 && remainingB <= 0.0) return@forEach
+                val requested = min(penetration, ruleset.maxCorrectionPerContactPerIteration)
+                val correctionA = min(requested * a.inverseMass / inverseMassSum, remainingA)
+                val correctionB = min(requested * b.inverseMass / inverseMassSum, remainingB)
+                positions[contact.aIndex] = positions[contact.aIndex] - geometry.normal * correctionA
+                positions[contact.bIndex] = positions[contact.bIndex] + geometry.normal * correctionB
+                correctionByBody[a.id] = usedA + correctionA
+                correctionByBody[b.id] = usedB + correctionB
+            }
+        }
+        contacts.forEach { contact ->
+            val a = bodies[contact.aIndex]
+            val b = bodies[contact.bIndex]
+            val residual = max(0.0, -boxBoxGeometry(
+                positions[contact.aIndex], rotations[contact.aIndex],
+                positions[contact.bIndex], rotations[contact.bIndex], a.shape, b.shape,
+            ).gap)
+            if (residual > ruleset.maxResidualPenetration) {
+                throw TickRejected(FailureCode.PROJECTION_LIMIT_EXCEEDED, min(a.id, b.id))
+            }
+        }
+    }
+
     private fun rotate(vector: Vec2, rotation: Rotation): Vec2 = Vec2(
         vector.x * rotation.c - vector.y * rotation.s,
         vector.x * rotation.s + vector.y * rotation.c,
@@ -521,6 +720,22 @@ class PhysicsWorld private constructor(
 
     private data class BoxGeometry(val normal: Vec2, val gap: Double)
 
+    private data class BoxPairGeometry(val normal: Vec2, val gap: Double, val point: Vec2)
+
+    private data class BoxPairContact(
+        val aIndex: Int,
+        val bIndex: Int,
+        val normal: Vec2,
+        val gap: Double,
+        val targetNormalVelocity: Double,
+        val friction: Double,
+        val frictionEnabled: Boolean,
+        val armA: Vec2,
+        val armB: Vec2,
+        var normalImpulse: Double = 0.0,
+        var tangentImpulse: Double = 0.0,
+    )
+
     private class TickRejected(val code: FailureCode, val bodyId: Int?) : RuntimeException()
 
     companion object {
@@ -535,14 +750,16 @@ class PhysicsWorld private constructor(
             return displacement(a) + displacement(b) + ruleset.speculativeEpsilon
         }
 
-        /** Dynamic circles may collide with each other and with static oriented rectangular boxes. */
+        /** Dynamic circles collide with circles and static boxes; dynamic boxes collide with static or dynamic boxes. */
         fun create(scenario: Scenario): PhysicsWorld {
             scenario.bodies.forEach { body ->
                 if (body.isStatic) {
-                    require(body.shape is Shape.Box) { "MVP static colliders must be rectangular platforms" }
-                } else {
-                    require(body.shape is Shape.Circle) { "MVP dynamic colliders must be circles" }
+                    require(body.shape is Shape.Box) { "Static colliders must be rectangular boxes" }
                 }
+            }
+            val dynamicKinds = scenario.bodies.filterNot { it.isStatic }.map { it.shape::class }.distinct()
+            require(dynamicKinds.size == 1) {
+                "A run cannot mix dynamic circles and dynamic boxes until mixed-shape contacts are implemented"
             }
             require(scenario.bodies.any { !it.isStatic }) { "World requires at least one dynamic body" }
             return PhysicsWorld(0L, scenario.bodies, scenario.ruleset, WorldStatus.Running)
