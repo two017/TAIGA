@@ -38,3 +38,7 @@ tells you when there is an update and installs it itself.
 
 GitHub Actions builds every push to `main`; a `v*` tag publishes a release. To build elsewhere you
 need JDK 17 and Gradle 9.6.0, and your own Firebase project for anything shared.
+
+## Source layout
+
+Under `app/src/main/java/app/taiga/`: `core` (startup and updates), `data` (cloud and records), `ui` (theme and components), `home`, `weather`, `club` (profiles, archive, plans), `games` (with `pool`, `cricket`, `ludo`, `more`), `stories`, plus the `chaos`, `intelligence`, `signal` and `wealth` packages. Outside those four, folders group files only and the package stays `app.taiga`.
