@@ -406,7 +406,8 @@ private fun SeasonScreen(key: String, n: Int, who: String?, matches: List<Logged
             }
             when (key) {
                 "ludo" -> LudoView(who, season)
-                "handc" -> HandStats(matches)
+                "handc" -> handTours.firstOrNull { (id, d) -> ((d["at"] as? Number)?.toLong() ?: id.toLongOrNull() ?: 0L) == season.days.first().at }
+                    ?.let { TourStats(it.second, matches) }
                 else -> PoolView(season)
             }
             Spacer(Modifier.height(96.dp))

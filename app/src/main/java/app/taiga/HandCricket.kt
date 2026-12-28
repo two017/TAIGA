@@ -994,3 +994,75 @@ private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick:
         }
     }
 }
+
+/** What happened in one tournament: its results, table and each player's batting and bowling. */
+@Suppress("UNCHECKED_CAST")
+@Composable
+fun TourStats(doc: Map<String, Any?>, matches: List<LoggedMatch>) {
+    val games = Tourney.parse(doc["games"] as? Map<String, Any?>).filter { it.done }
+    val players = ORDER.filter { n -> games.any { it.a == n || it.b == n } }
+    val cfg = TCfg.parse(doc["cfg"] as? Map<String, Any?>)
+    val rooms = games.map { it.room }.toSet()
+    // A live match is filed under its room id, which ties its balls to this tournament
+    val logged = matches.filter { it.game == "handc" && it.id.toString() in rooms }
+    fun same(e: MatchEvent) = e.note.substringBefore(',') == e.note.substringAfter(',')
+    fun two(x: Double) = "%.1f".format(x)
+
+    @Composable
+    fun grid(head: List<String>, rows: List<List<String>>) {
+        (listOf(head) + rows).forEachIndexed { r, cells ->
+            Row(Modifier.fillMaxWidth().padding(vertical = if (r == 0) 4.dp else 9.dp)) {
+                cells.forEachIndexed { i, t ->
+                    BasicText(t, Modifier.weight(if (i == 0) 1.5f else 1f), style = sans(if (i == 0) 900 else 700, if (r == 0) 9.sp else 14.sp, Black))
+                }
+            }
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(Black.copy(alpha = 0.3f)))
+        }
+    }
+
+    Sec(Orange) {
+        Head("Tournament", "story", Black)
+        Spacer(Modifier.height(14.dp))
+        games.forEach { g ->
+            val stage = mapOf(Tourney.STAGE_LEAGUE to "League", "F" to "Final", "T" to "Third place", "S1" to "Semi-final 1", "S2" to "Semi-final 2", "Q1" to "Qualifier 1", "E" to "Eliminator", "Q2" to "Qualifier 2")[g.stage] ?: g.stage
+            Para("$stage: ${g.a} ${g.ra}, ${g.b} ${g.rb}. " + if (g.w == "tie") "Tied." else "${g.w} won.", Black)
+        }
+        Spacer(Modifier.height(18.dp))
+        grid(listOf("LEAGUE", "P", "W", "L", "T", "PTS", "DIFF"),
+            Tourney.table(games, players, cfg).map { listOf(it.name, "${it.played}", "${it.won}", "${it.lost}", "${it.tied}", "${it.pts}", "${it.diff}") })
+
+        if (logged.isEmpty()) {
+            Para("No ball-by-ball record was saved for these matches.", Black)
+            return@Sec
+        }
+        // Each match's first innings, as (batter, bowler) sets
+        val firsts = logged.map { m ->
+            val opening = m.events.filter { it.kind == "ball" && it.frame / 100 == 1 }
+            Triple(m, opening.map { it.who }.toSet(), opening.map { it.target }.toSet())
+        }
+        val balls = logged.flatMap { it.events }.filter { it.kind == "ball" }
+        if (logged.size < games.size) Para("Ball-by-ball figures cover ${logged.size} of ${games.size} matches.", Black)
+
+        Spacer(Modifier.height(18.dp))
+        grid(listOf("BATTING", "RUNS", "BALLS", "AVG", "SR", "1ST", "WON"), players.map { n ->
+            val faced = balls.filter { it.who == n }
+            val runs = faced.filterNot(::same).sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
+            val outs = faced.count(::same)
+            val opened = firsts.filter { n in it.second }
+            listOf(n, "$runs", "${faced.size}", if (outs == 0) "–" else two(runs.toDouble() / outs),
+                if (faced.isEmpty()) "–" else two(runs * 100.0 / faced.size),
+                "${opened.size}", "${opened.count { n in winnersOf(it.first) }}")
+        })
+        Spacer(Modifier.height(18.dp))
+        grid(listOf("BOWLING", "BALLS", "RUNS", "WKT", "ECON", "1ST", "WON"), players.map { n ->
+            val bowled = balls.filter { it.target == n }
+            val runs = bowled.filterNot(::same).sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
+            val opened = firsts.filter { n in it.third }
+            listOf(n, "${bowled.size}", "$runs", "${bowled.count(::same)}",
+                if (bowled.isEmpty()) "–" else two(runs * 6.0 / bowled.size),
+                "${opened.size}", "${opened.count { n in winnersOf(it.first) }}")
+        })
+        Spacer(Modifier.height(8.dp))
+        Para("1ST counts matches where they batted or bowled first, WON how many of those they won.", Black)
+    }
+}
