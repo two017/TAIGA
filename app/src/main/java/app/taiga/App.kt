@@ -222,13 +222,11 @@ fun App(sil: Sil, art: Art) {
 
     // Stories are written by a scheduled job; the app asks for one and shows it once it exists.
     var stories by remember { mutableStateOf(emptyMap<Long, MatchStory>()) }
-    var storyStatus by remember { mutableStateOf(emptyMap<Long, String>()) }
     var proposals by remember { mutableStateOf(emptyList<Proposal>()) }
     val storiesOn = cloud && verified
     DisposableEffect(storiesOn) {
         val stops = if (storiesOn) listOf(
             Cloud.listenStories { list -> stories = list.associateBy { it.id } },
-            Cloud.listenStoryRequests { storyStatus = it },
             Cloud.listenProposals { proposals = it },
         ) else emptyList()
         onDispose { stops.forEach { it() } }
@@ -383,11 +381,8 @@ fun App(sil: Sil, art: Art) {
                 onAutoLudo = { ludoWatcher = true },
                 onEdit = { editMatch = it; logGame = it.game },
                 stories = if (storiesOn) stories else null,
-                storyStatus = storyStatus,
-                onStory = { m ->
-                    val facts = storyFacts(m)
-                    Cloud.requestStory(m, facts, facts.hashCode().toString(), who ?: "", if (StoryVoice.slang) "slang" else "journal")
-                },
+                storyStatus = StoryWriter.jobs,
+                onStory = { m -> StoryWriter.write(ctx, m, who ?: "", StoryVoice.slang) },
                 onHold = { game = null; wipe = false; deck = it },
                 onPlayLudo = { ludoPlay = true },
             ) { game = null }
@@ -399,6 +394,7 @@ fun App(sil: Sil, art: Art) {
             onNews = { about = false; news = News.all(ctx).take(3) },
         ) { about = false }
         if (playlist) PlaylistScreen { playlist = false }
+        Midnight()
         if (chain) ChainScreen { chain = false }
         if (h2h) HeadToHeadScreen(matches = matches) { h2h = false }
         if (bloobPool) BloobPoolScreen(who = who, repo = matchRepo, matches = matches, onNeedWho = { picking = true }) { bloobPool = false }

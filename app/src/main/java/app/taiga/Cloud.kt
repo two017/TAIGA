@@ -704,18 +704,6 @@ object Cloud {
         return { r.remove() }
     }
 
-    /** Where each story request stands: pending, writing, done or error. */
-    fun listenStoryRequests(onChange: (Map<Long, String>) -> Unit): () -> Unit {
-        val r = db.collection("storyRequests").addSnapshotListener { s, _ ->
-            if (s != null) onChange(
-                s.documents.mapNotNull { d ->
-                    val id = d.id.toLongOrNull() ?: return@mapNotNull null
-                    id to (d.getString("status") ?: "pending")
-                }.toMap(),
-            )
-        }
-        return { r.remove() }
-    }
 
     // ---- live games: the phone that is logging one describes it, the others can follow ----
 
@@ -767,20 +755,6 @@ object Cloud {
         return { r.remove() }
     }
 
-    fun requestStory(m: LoggedMatch, facts: String, hash: String, by: String, voice: String = "journal") {
-        db.collection("storyRequests").document(m.id.toString()).set(
-            mapOf(
-                "game" to m.game,
-                "title" to m.title,
-                "facts" to facts,
-                "hash" to hash,
-                "voice" to voice,
-                "by" to by,
-                "status" to "pending",
-                "requestedAt" to System.currentTimeMillis(),
-            ),
-        )
-    }
 }
 
 data class MatchStory(val id: Long, val title: String, val text: String, val model: String, val at: Long, val hash: String)

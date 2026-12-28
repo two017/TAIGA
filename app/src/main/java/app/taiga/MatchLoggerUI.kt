@@ -300,7 +300,9 @@ object StoryVoice { var slang by mutableStateOf(false) }
 
 @Composable
 private fun StoryBlock(m: LoggedMatch, story: MatchStory?, status: String?, onStory: (LoggedMatch) -> Unit) {
-    val working = status == "pending" || status == "writing"
+    val working = status == "writing"
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var setup by remember(m.id) { mutableStateOf(false) }
     val failed = status != null && status.startsWith("error")
     val outdated = story != null && story.hash != storyFacts(m).hashCode().toString()
     Spacer(Modifier.height(12.dp))
@@ -313,7 +315,7 @@ private fun StoryBlock(m: LoggedMatch, story: MatchStory?, status: String?, onSt
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (working) { BarLoader(Orange); Spacer(Modifier.width(10.dp)) }
         val label = when {
-            working -> "WRITING · THIS CAN TAKE A FEW MINUTES"
+            working -> "WRITING…"
             failed -> "COULDN'T WRITE IT · TRY AGAIN"
             story == null -> "WRITE THE STORY"
             outdated -> "EDITED SINCE · REWRITE"
@@ -322,12 +324,19 @@ private fun StoryBlock(m: LoggedMatch, story: MatchStory?, status: String?, onSt
         BasicText(
             label,
             Modifier
-                .pointerInput(m.id, working) { detectTapGestures { if (!working) onStory(m) } }
+                .pointerInput(m.id, working, story, status) { detectTapGestures { if (working) return@detectTapGestures; if (StoryWriter.key(ctx).isBlank()) setup = true else onStory(m) } }
                 .padding(vertical = 6.dp),
             style = sans(800, 10.sp, if (working) Paper.copy(alpha = 0.5f) else Orange, tracking = 1.sp),
             maxLines = 1,
         )
     }
+    if (failed) BasicText(status.orEmpty().removePrefix("error: "), style = sans(500, 11.sp, Paper.copy(alpha = 0.6f), line = 15.sp))
+    BasicText(
+        if (setup) "HIDE WRITER SETTINGS" else "WRITER SETTINGS",
+        Modifier.pointerInput(m.id) { detectTapGestures { setup = !setup } }.padding(vertical = 6.dp),
+        style = sans(800, 9.sp, Paper.copy(alpha = 0.45f), tracking = 1.sp),
+    )
+    if (setup) StoryWriterSetup(ctx)
     if (!working) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText("VOICE", Modifier.padding(end = 10.dp), style = sans(700, 9.sp, Paper.copy(alpha = 0.45f), tracking = 1.sp))
