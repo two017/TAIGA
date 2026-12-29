@@ -250,6 +250,9 @@ fun GameBody(
         if (key != "handc") {
             Spacer(Modifier.statusBarsPadding())
             Spacer(Modifier.height(24.dp))
+        } else {
+            Spacer(Modifier.statusBarsPadding())
+            Spacer(Modifier.height(16.dp))
         }
         when (key) {
             "pool", "ludo" -> SeasonedGame(key, who, matches, onOpenPast, onPlayLudo)
@@ -260,7 +263,6 @@ fun GameBody(
             "cricket" -> CricketView(matches)
             "pfl" -> PflView()
             "handc" -> {
-                PlayTile(Modifier.fillMaxWidth().statusBarsPadding(), "handc") { HandLive.open = true }
                 HandView(); HandStats(matches)
                 PastSeasonsEntry(handTourSeasons(LocalHandTours.current), onOpenPast)
             }
@@ -276,10 +278,9 @@ fun GameBody(
             onAutoLaunch = when (key) {
                 "pool" -> onAutoPool
                 "ludo" -> onAutoLudo
-                "handc" -> ({ HandLive.open = true })
                 else -> null
             },
-            autoLabel = when (key) { "pool" -> "BLOOB.IO"; "handc" -> "PLAY LIVE"; else -> "WATCH LUDO" },
+            autoLabel = when (key) { "pool" -> "BLOOB.IO"; else -> "WATCH LUDO" },
             onOpenLog = onOpenLog,
         )
         Spacer(Modifier.height(96.dp))
@@ -368,7 +369,7 @@ private fun SeasonedGame(key: String, who: String?, matches: List<LoggedMatch>, 
         }
     }
     val current = seasons.last()
-    if (key == "ludo") LudoView(who, current, onPlayLudo) else PoolView(current)
+    if (key == "ludo") LudoView(who, current, null) else PoolView(current)
     PastSeasonsEntry(seasons.dropLast(1), onOpenPast)
 }
 

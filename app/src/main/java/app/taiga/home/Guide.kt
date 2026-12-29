@@ -177,29 +177,24 @@ fun PlaySection(
             NewTag("play")
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayCard("HAND CRICKET", "Live rooms, 1 × 1 or 2 × 2, and the tournament", Orange, OnAccent, null, Modifier.weight(1f).fillMaxHeight().heightIn(min = 118.dp)) { Fresh.mark(ctx, "play"); onHand() }
-            PlayCard("LUDO", "Four phones, or one passed round", SheetInk, SheetBg, null, Modifier.weight(1f).fillMaxHeight().heightIn(min = 118.dp)) { Fresh.mark(ctx, "play"); onLudo() }
-        }
+        PlayCard("POOL 3D", "2.5D table physics: jump shots, rail-frozen cue pitch, spin and off-table fly-outs", Orange, OnAccent, null, Modifier.fillMaxWidth().heightIn(min = 92.dp)) { onPool3D() }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayCard("DOTS & BOXES", "Async 4 × 4 grid, take turns over days", Color.Transparent, SheetInk, hair, Modifier.weight(1f).fillMaxHeight().heightIn(min = 104.dp)) { onDotsBoxes() }
-            PlayCard("DAILY WORD", "One 5-letter word a day, spoiler-free board", Color.Transparent, SheetInk, hair, Modifier.weight(1f).fillMaxHeight().heightIn(min = 104.dp)) { onDailyWord() }
-        }
-        Spacer(Modifier.height(8.dp))
-        PlayCard("THE SIGNAL ROOM", "Bayesian case files. Weigh evidence, update the odds, and score your confidence.", Orange, OnAccent, null, Modifier.fillMaxWidth().heightIn(min = 88.dp)) { Fresh.mark(ctx, "signal-room"); onSignalRoom() }
+        PlayCard("THE SIGNAL ROOM", "Bayesian case files. Weigh evidence, update the odds, and score your confidence.", SheetInk, SheetBg, null, Modifier.fillMaxWidth().heightIn(min = 88.dp)) { Fresh.mark(ctx, "signal-room"); onSignalRoom() }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlayCard("TAIGA WEALTH", "Internal TGC index, audited ledger & leadership asset.", Color.Transparent, SheetInk, hair, Modifier.weight(1f).heightIn(min = 88.dp)) { onWealth() }
             PlayCard("INTELLIGENCE", "Five-agent analyst division & evidence dossiers.", Color.Transparent, SheetInk, hair, Modifier.weight(1f).heightIn(min = 88.dp)) { onIntelligence() }
         }
         Spacer(Modifier.height(8.dp))
-        PlayCard("POOL 3D", "3D table physics: jump shots, rail-frozen cue pitch, spin and off-table fly-outs", Color.Transparent, SheetInk, hair, Modifier.fillMaxWidth().heightIn(min = 82.dp)) { onPool3D() }
-        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlayCard("BLOOB.IO POOL", "Logs the games you play on bloob.io", Color.Transparent, SheetInk, hair, Modifier.weight(1f).fillMaxHeight().heightIn(min = 104.dp)) { onPool() }
             PlayCard("LUDO WATCHER", "Logs Ludo King games from your screen", Color.Transparent, SheetInk, hair, Modifier.weight(1f).fillMaxHeight().heightIn(min = 104.dp)) { onWatcher() }
         }
+        Spacer(Modifier.height(6.dp))
+        BasicText(
+            "Hand Cricket, Ludo, Dots & Boxes, Daily Word, and 3D Pool & Marble Race now live in TAIGA Games.",
+            style = geo(600, 9.sp, SheetInk.copy(alpha = 0.55f), tracking = 0.4.sp, line = 13.sp),
+        )
     }
 }
 

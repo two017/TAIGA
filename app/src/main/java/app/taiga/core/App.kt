@@ -388,7 +388,6 @@ fun App(sil: Sil, art: Art) {
             ) { game = null }
             }
         }
-        if (ludoPlay) LudoHub(who, matchRepo, verified) { ludoPlay = false }
         if (about) AboutScreen(
             onTour = { about = false; tour = true },
             onNews = { about = false; news = News.all(ctx).take(3) },
@@ -411,7 +410,6 @@ fun App(sil: Sil, art: Art) {
                 editing = editMatch,
             )
         }
-        if (HandLive.open) HandCricketLive(who, matchRepo, verified) { HandLive.open = false }
         if (pour) {
             PourScreen(who, verified, art) { pour = false }
             NameWall(ORDER)
@@ -443,8 +441,6 @@ fun App(sil: Sil, art: Art) {
         if (vinyl) NowPlayingScreen(who, verified) { vinyl = false }
         if (themesOpen) ThemeStudioScreen(who, verified) { themesOpen = false }
         if (countdownOpen) CountdownSheet { countdownOpen = false }
-        if (dotsBoxesOpen) DotsBoxesScreen(who, verified) { dotsBoxesOpen = false }
-        if (dailyWordOpen) DailyWordScreen(who, verified) { dailyWordOpen = false }
         if (pool3dOpen) Pool3DScreen(who, verified) { pool3dOpen = false }
         if (signalRoomOpen) Grow(tapAt[0]) { SignalRoomScreen(me = who) { signalRoomOpen = false } }
         if (wealthOpen) Grow(tapAt[0]) { WealthScreen(matches = matches, me = who) { wealthOpen = false } }
@@ -496,12 +492,8 @@ fun App(sil: Sil, art: Art) {
         // Home draws its own header, and the blur would smear its text
         if (!bloobPool && !flat && tab != 0) EdgeBlur(rootHaze)
         if (!flat) TopChromeRow()
-        if (!flat && !bloobPool && !ludoWatcher && logGame == null && !HandLive.open && !tour && news.isEmpty()) {
+        if (!flat && !bloobPool && !ludoWatcher && logGame == null && !tour && news.isEmpty()) {
             FloatingIndex(TABS, tab, lift = if (updateBandShowing()) 72.dp else 0.dp, haze = rootHaze, onMap = { ground = true }) { tab = it }
-        }
-        RoomInviteStrip(who, verified, hidden = HandLive.open || ludoPlay || tour || news.isNotEmpty()) { id ->
-            HandLive.target = id
-            HandLive.open = true
         }
         if (!bloobPool && !ludoPlay) {
             val shown = live.filter { it.liveAt(liveClock) && it.by != who }.maxByOrNull { it.updatedAt }
