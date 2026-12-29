@@ -847,6 +847,11 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
                         inningsLine(t, a) + "\n" + inningsLine(t, b) + "\nLogged to the match history.",
                         listOf("BACK" to onBack),
                     )
+                    StoryButton(
+                        id.toLong(),
+                        "Hand cricket. ${inningsLine(t, a)}. ${inningsLine(t, b)}. ${marginOf(t, a, b)}.",
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding(),
+                    )
                 }
             }
         }
@@ -1021,7 +1026,16 @@ fun TourStats(doc: Map<String, Any?>, matches: List<LoggedMatch>) {
     }
 
     Sec(Orange) {
-        Head("Tournament", "story", Black)
+        Head("Final", "standings", Black)
+        Spacer(Modifier.height(10.dp))
+        val places = Tourney.placings(doc)
+        places.forEachIndexed { i, n -> BasicText("${i + 1}   $n", Modifier.padding(vertical = 3.dp), style = sans(if (i == 0) 900 else 600, if (i == 0) 28.sp else 18.sp, Black)) }
+        Spacer(Modifier.height(20.dp))
+        val story = "A hand cricket tournament. Final standings: ${places.joinToString()}. Matches in order: " +
+            games.joinToString(" ") { "${it.a} ${it.ra}, ${it.b} ${it.rb}, ${if (it.w == "tie") "tied" else it.w + " won"}." }
+        StoryPanel(games.firstOrNull()?.room?.toLongOrNull()?.let { -it } ?: -1L, story)
+        Spacer(Modifier.height(20.dp))
+        Head("Match by", "match", Black)
         Spacer(Modifier.height(14.dp))
         games.forEach { g ->
             val stage = mapOf(Tourney.STAGE_LEAGUE to "League", "F" to "Final", "T" to "Third place", "S1" to "Semi-final 1", "S2" to "Semi-final 2", "Q1" to "Qualifier 1", "E" to "Eliminator", "Q2" to "Qualifier 2")[g.stage] ?: g.stage

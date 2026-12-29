@@ -188,6 +188,20 @@ object Tourney {
     fun champion(games: List<TGame>, players: List<String>, cfg: TCfg): String? =
         if (cfg.po == "none") (if (leagueOver(games)) table(games, players, cfg).firstOrNull()?.name else null) else tieWinner(games, "F", cfg)
 
+    /** Champion, beaten finalist, third place and so on down; players without a playoff place follow the table. */
+    fun placings(doc: Map<String, Any?>): List<String> {
+        @Suppress("UNCHECKED_CAST")
+        val games = parse(doc["games"] as? Map<String, Any?>)
+        val players = (doc["players"] as? List<*>)?.map { it.toString() }.orEmpty().ifEmpty { ORDER }
+        @Suppress("UNCHECKED_CAST")
+        val cfg = TCfg.parse(doc["cfg"] as? Map<String, Any?>)
+        val t = table(games, players, cfg).map { it.name }
+        val semis = listOfNotNull(tieLoser(games, "S1", cfg), tieLoser(games, "S2", cfg)).sortedBy { t.indexOf(it) }
+        val top = listOfNotNull(champion(games, players, cfg), tieLoser(games, "F", cfg), tieWinner(games, "T", cfg),
+            tieLoser(games, "Q2", cfg), tieLoser(games, "T", cfg), tieLoser(games, "E", cfg))
+        return (top + semis + t).distinct()
+    }
+
     fun finished(games: List<TGame>, players: List<String>, cfg: TCfg): Boolean =
         champion(games, players, cfg) != null && (cfg.po != "final" || players.size < 4 || tieWinner(games, "T", cfg) != null)
 

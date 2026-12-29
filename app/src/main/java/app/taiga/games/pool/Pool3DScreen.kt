@@ -722,6 +722,13 @@ fun Pool3DScreen(who: String?, verified: Boolean = false, onBack: () -> Unit) {
                     else -> statusText to statusHot
                 }
                 StatusChip(chipMsg, if (hot) accent else ink, cardBg, tableHaze, pillStyle, hot)
+                match.winner?.let { champion ->
+                    val storyId = remember(champion, match.shotCount) { System.currentTimeMillis() }
+                    StoryButton(
+                        storyId,
+                        "Pool, ${match.mode.label}. Players: ${match.players.joinToString()}. $champion won after ${match.shotCount} shots. Last call: ${match.lastCall}.",
+                    )
+                }
             }
 
             SmallTipBallButton(

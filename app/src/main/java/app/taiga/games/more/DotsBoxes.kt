@@ -186,6 +186,11 @@ fun DotsBoxesScreen(who: String?, verified: Boolean, onBack: () -> Unit) {
                     else -> "WAITING ON $cur · ${n}×${n}"
                 }
                 BasicText(statusText, style = geo(700, 10.sp, if (myTurn || open.status == "done") Orange else fg.copy(alpha = 0.6f), tracking = 1.2.sp))
+                if (open.status == "done") StoryButton(
+                    open.id.toString().toLongOrNull() ?: open.id.hashCode().toLong(),
+                    "Dots and Boxes on a ${n}x${n} grid, played over several turns. Boxes: " +
+                        open.players.joinToString { "$it ${sc[it] ?: 0}" } + ". Winner: " + open.winners().joinToString().ifBlank { "nobody" } + ".",
+                )
                 Spacer(Modifier.height(14.dp))
 
                 // Score row
