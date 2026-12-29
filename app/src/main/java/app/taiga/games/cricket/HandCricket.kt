@@ -1031,8 +1031,28 @@ fun TourStats(doc: Map<String, Any?>, matches: List<LoggedMatch>) {
         val places = Tourney.placings(doc)
         places.forEachIndexed { i, n -> BasicText("${i + 1}   $n", Modifier.padding(vertical = 3.dp), style = sans(if (i == 0) 900 else 600, if (i == 0) 28.sp else 18.sp, Black)) }
         Spacer(Modifier.height(20.dp))
-        val story = "A hand cricket tournament. Final standings: ${places.joinToString()}. Matches in order: " +
-            games.joinToString(" ") { "${it.a} ${it.ra}, ${it.b} ${it.rb}, ${if (it.w == "tie") "tied" else it.w + " won"}." }
+        val stageNames = mapOf(Tourney.STAGE_LEAGUE to "League", "F" to "Final", "T" to "Third place", "S1" to "Semi-final 1", "S2" to "Semi-final 2", "Q1" to "Qualifier 1", "E" to "Eliminator", "Q2" to "Qualifier 2")
+        val allScores = games.flatMap { g -> listOf(Triple(g.a, g.ra, g.b), Triple(g.b, g.rb, g.a)) }
+        val topScore = allScores.maxByOrNull { it.second }
+        val ducks = allScores.filter { it.second == 0 }.groupingBy { it.first }.eachCount()
+        val records = players.map { p ->
+            val w = games.count { it.w == p }
+            val l = games.count { (it.a == p || it.b == p) && it.w != "tie" && it.w != p }
+            "$p ${w}W-${l}L"
+        }
+        val story = buildString {
+            appendLine("GAME: Hand cricket tournament")
+            appendLine("FINAL STANDINGS: " + places.mapIndexed { i, n -> "${i + 1}. $n" }.joinToString(", "))
+            if (records.isNotEmpty()) appendLine("DERIVED FACTS:")
+            if (records.isNotEmpty()) appendLine("- Win-loss records: " + records.joinToString(", "))
+            if (topScore != null) appendLine("- Highest single innings: ${topScore.first} scored ${topScore.second} (against ${topScore.third})")
+            if (ducks.isNotEmpty()) appendLine("- Ducks (0): " + ducks.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.key} x${it.value}" })
+            appendLine("MATCHES IN ORDER:")
+            games.forEach { g ->
+                val st = stageNames[g.stage] ?: g.stage
+                appendLine("- $st: ${g.a} scored ${g.ra}, ${g.b} scored ${g.rb}. " + if (g.w == "tie") "Tied." else "Winner: ${g.w}.")
+            }
+        }.trim()
         StoryPanel(games.firstOrNull()?.room?.toLongOrNull()?.let { -it } ?: -1L, story)
         Spacer(Modifier.height(20.dp))
         Head("Match by", "match", Black)
