@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -222,14 +223,14 @@ fun PastSeasonsScreen(game: String, past: List<GameSeason>, onOpen: (Int) -> Uni
             val sliver = 56.dp
             val gap = 8.dp
             val wide = maxWidth - 24.dp - (sliver + gap) * (shown - 1)
-            val stride = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth * 0.5f).toPx() }
+            val stride = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth * 0.5f).toPx() }.coerceAtLeast(1f)
             val pos = at.value
             val first = (pos - 1f).coerceIn(0f, (past.size - shown).toFloat().coerceAtLeast(0f))
             Row(
                 Modifier.fillMaxSize().padding(horizontal = 12.dp).pointerInput(past.size) {
                     val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
                     var start = 0f
-                    androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                    detectHorizontalDragGestures(
                         onDragStart = { speed.resetTracking(); start = at.value },
                         onDragEnd = {
                             // A flick moves one card on; a slow drag settles on the nearest
