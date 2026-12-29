@@ -1,5 +1,7 @@
 package app.taiga
 
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -207,24 +209,48 @@ private fun UpText(text: String, style: TextStyle, modifier: Modifier = Modifier
 @Composable
 fun PastSeasonsScreen(game: String, past: List<GameSeason>, onOpen: (Int) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    var picked by remember(past.size) { mutableStateOf((past.size - 1).coerceAtLeast(0)) }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    androidx.compose.runtime.LaunchedEffect(picked) { list.animateScrollToItem((picked - 1).coerceAtLeast(0)) }
+    // Position in cards, fractional while a finger is on it
+    val at = remember(past.size) { androidx.compose.animation.core.Animatable((past.size - 1).coerceAtLeast(0).toFloat()) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun settle(to: Float) { scope.launch { at.animateTo(to.coerceIn(0f, (past.size - 1).coerceAtLeast(0).toFloat()), spring(dampingRatio = 0.9f, stiffness = 260f)) } }
     val tours = LocalHandTours.current
     Column(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding()) {
         BasicText("${GAMES.firstOrNull { it.key == game }?.name ?: game} · PAST SEASONS".uppercase(), Modifier.padding(18.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
         if (past.isEmpty()) BasicText("No finished seasons yet.", Modifier.padding(18.dp), style = sans(600, 15.sp, Paper))
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(bottom = 100.dp)) {
-            val wide = maxWidth - 140.dp
-            androidx.compose.foundation.lazy.LazyRow(
-                state = list,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+            val shown = minOf(3, past.size)
+            val sliver = 56.dp
+            val gap = 8.dp
+            val wide = maxWidth - 24.dp - (sliver + gap) * (shown - 1)
+            val stride = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth * 0.5f).toPx() }
+            val pos = at.value
+            val first = (pos - 1f).coerceIn(0f, (past.size - shown).toFloat().coerceAtLeast(0f))
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 12.dp).pointerInput(past.size) {
+                    val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                    var start = 0f
+                    androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                        onDragStart = { speed.resetTracking(); start = at.value },
+                        onDragEnd = {
+                            // A flick moves one card on; a slow drag settles on the nearest
+                            val v = speed.calculateVelocity().x
+                            settle(if (kotlin.math.abs(v) > 700f) kotlin.math.round(start) - kotlin.math.sign(v) else kotlin.math.round(at.value))
+                        },
+                        onDragCancel = { settle(kotlin.math.round(at.value)) },
+                    ) { change, dx ->
+                        speed.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        scope.launch { at.snapTo((at.value - dx / stride).coerceIn(0f, (past.size - 1).toFloat())) }
+                    }
+                },
             ) {
-                items(past.size) { i ->
-                    val s = past[i]
-                    val open = i == picked
-                    val width by androidx.compose.animation.core.animateDpAsState(if (open) wide else 48.dp, spring(dampingRatio = 0.85f, stiffness = 300f), label = "w")
+                past.forEachIndexed { i, s ->
+                    // How much of this card is in the window, and how much of the open share it holds
+                    val seen = minOf(i - first + 1f, first + shown - i, 1f).coerceAtLeast(0f)
+                    if (seen <= 0f) return@forEachIndexed
+                    val focus = (1f - kotlin.math.abs(i - pos)).coerceAtLeast(0f)
+                    val width = (sliver + (wide - sliver) * focus) * seen
+                    val open = focus > 0.5f
                     val names = championsOf(s)
                     val photo = rememberDayLayers(LocalAvatars.current[names.firstOrNull()])
                     val places = tours.firstOrNull { (id, d) -> game == "handc" && ((d["at"] as? Number)?.toLong() ?: id.toLongOrNull()) == s.days.first().at }
@@ -232,23 +258,23 @@ fun PastSeasonsScreen(game: String, past: List<GameSeason>, onOpen: (Int) -> Uni
                         ?: ORDER.filter { n -> s.days.any { n in it.scores || n in it.order } }
                             .sortedByDescending { n -> s.days.sumOf { m -> if (m.order.isNotEmpty()) ludoPointsForOrder(m.order)[n] ?: 0 else m.scores[n] ?: 0 } }
                     Box(
-                        Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(Orange)
-                            .pointerInput(i, open) { detectTapGestures { if (open) onOpen(s.n) else picked = i } },
+                        Modifier.padding(end = gap * seen).width(width).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(Orange)
+                            .pointerInput(i, open) { detectTapGestures { if (open) onOpen(s.n) else settle(i.toFloat()) } },
                     ) {
                         if (photo != null) androidx.compose.foundation.Image(
-                            photo, null, Modifier.fillMaxSize(),
+                            photo, null, Modifier.requiredWidth(wide).fillMaxHeight().align(Alignment.Center),
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         )
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                             0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Black.copy(alpha = if (open) 0.95f else 0.6f))))
-                        if (open) {
+                        if (open) Box(Modifier.requiredWidth(wide).fillMaxHeight().align(Alignment.Center).graphicsLayer { alpha = ((focus - 0.5f) * 2f).coerceIn(0f, 1f) }) {
                             UpText("SEASON ${seasonNumber(s.n)}", sans(900, 40.sp, Paper, tracking = (-1.6).sp), Modifier.padding(14.dp))
                             Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
                                 BasicText(names.joinToString(" × ").ifBlank { "—" }, style = sans(900, 46.sp, Paper, tracking = (-2).sp), maxLines = 1, softWrap = false)
                                 places.drop(names.size).take(3).forEachIndexed { k, n ->
                                     BasicText("${k + 1 + names.size}   $n", style = sans(700, 15.sp, Paper.copy(alpha = 0.8f)))
                                 }
-                                BasicText("FULL RECORD →", Modifier.padding(top = 12.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
+                                ArrowText("FULL RECORD →", Modifier.padding(top = 12.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
                             }
                         }
                     }
