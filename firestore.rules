@@ -230,6 +230,158 @@ service cloud.firestore {
       allow delete: if isMember() && resource.data.host == me();
     }
 
+    // Connect 4 online rooms (Classic & Pop-Out, 2 players, 7×6 = 42-char board).
+    match /connect4/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && me() in request.resource.data.players
+        && request.resource.data.status == 'open'
+        && request.resource.data.mode in ['CLASSIC', 'POPOUT']
+        && request.resource.data.players is list
+        && request.resource.data.players.size() == 2
+        && request.resource.data.board is string
+        && request.resource.data.board.size() == 42;
+      allow update: if isMember()
+        && me() in resource.data.players
+        && request.resource.data.host == resource.data.host
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.board is string
+        && request.resource.data.board.size() == 42
+        && request.resource.data.status in ['open', 'done', 'closed'];
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
+    // Liar's Dice online rooms (2–5 players, Perudo/Palifico).
+    match /liarsdice/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && me() in request.resource.data.players
+        && request.resource.data.status == 'open'
+        && request.resource.data.players is list
+        && request.resource.data.players.size() >= 2
+        && request.resource.data.players.size() <= 5
+        && request.resource.data.hands is string
+        && request.resource.data.hands.size() <= 128;
+      allow update: if isMember()
+        && me() in resource.data.players
+        && request.resource.data.host == resource.data.host
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.hands is string
+        && request.resource.data.hands.size() <= 128
+        && request.resource.data.status in ['open', 'done', 'closed'];
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
+    // Ultimate Tic-Tac-Toe online rooms (2 players, 81-char cells, 9-char sub-board statuses).
+    match /uttt/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && me() in request.resource.data.players
+        && request.resource.data.status == 'open'
+        && request.resource.data.players is list
+        && request.resource.data.players.size() == 2
+        && request.resource.data.cells is string
+        && request.resource.data.cells.size() == 81
+        && request.resource.data.sub is string
+        && request.resource.data.sub.size() == 9;
+      allow update: if isMember()
+        && me() in resource.data.players
+        && request.resource.data.host == resource.data.host
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.cells is string
+        && request.resource.data.cells.size() == 81
+        && request.resource.data.sub is string
+        && request.resource.data.sub.size() == 9
+        && request.resource.data.status in ['open', 'done', 'closed'];
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
+    // Battleship online rooms (8×8 Blitz & 10×10 Classic, 2 players).
+    match /battleship/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && me() in request.resource.data.players
+        && request.resource.data.status == 'open'
+        && request.resource.data.mode in ['BLITZ', 'CLASSIC']
+        && request.resource.data.players is list
+        && request.resource.data.players.size() == 2
+        && request.resource.data.p0Ships is string
+        && request.resource.data.p0Ships.size() <= 256
+        && request.resource.data.p1Ships is string
+        && request.resource.data.p1Ships.size() <= 256;
+      allow update: if isMember()
+        && me() in resource.data.players
+        && request.resource.data.host == resource.data.host
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.p0Ships is string
+        && request.resource.data.p0Ships.size() <= 256
+        && request.resource.data.p1Ships is string
+        && request.resource.data.p1Ships.size() <= 256
+        && request.resource.data.shots0 is string
+        && request.resource.data.shots0.size() <= 512
+        && request.resource.data.shots1 is string
+        && request.resource.data.shots1.size() <= 512
+        && request.resource.data.status in ['open', 'done', 'closed'];
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
+    // Minesweeper Daily Duel fastest-time leaderboard (one doc per day/size/player; only strictly faster updates allowed).
+    match /minesweeper/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['day', 'size', 'who', 'by', 'host', 'timeMs', 'moves', 'seed', 'at'])
+        && request.resource.data.by == me()
+        && request.resource.data.host == me()
+        && request.resource.data.who == me()
+        && request.resource.data.size in ['EASY', 'MED', 'HARD']
+        && request.resource.data.day is string
+        && request.resource.data.day.size() == 10
+        && id == request.resource.data.day + '_' + request.resource.data.size + '_' + me()
+        && request.resource.data.timeMs is int && request.resource.data.timeMs > 0
+        && request.resource.data.moves is int && request.resource.data.moves >= 1
+        && request.resource.data.seed is int
+        && request.resource.data.at is int && request.resource.data.at > 0;
+      allow update: if isMember()
+        && request.resource.data.keys().hasOnly(['day', 'size', 'who', 'by', 'host', 'timeMs', 'moves', 'seed', 'at'])
+        && resource.data.by == me()
+        && request.resource.data.by == me()
+        && request.resource.data.host == me()
+        && request.resource.data.who == me()
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.size == resource.data.size
+        && request.resource.data.timeMs is int && request.resource.data.timeMs > 0
+        && request.resource.data.timeMs < resource.data.timeMs
+        && request.resource.data.moves is int && request.resource.data.moves >= 1
+        && request.resource.data.seed is int
+        && request.resource.data.at is int && request.resource.data.at > 0;
+      allow delete: if isMember() && resource.data.by == me();
+    }
+
+    // Mancala online rooms (2 players, 14-pit CSV).
+    match /mancala/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && me() in request.resource.data.players
+        && request.resource.data.status == 'open'
+        && request.resource.data.players is list
+        && request.resource.data.players.size() == 2
+        && request.resource.data.pits is string
+        && request.resource.data.pits.size() <= 64;
+      allow update: if isMember()
+        && me() in resource.data.players
+        && request.resource.data.host == resource.data.host
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.pits is string
+        && request.resource.data.pits.size() <= 64
+        && request.resource.data.status in ['open', 'done', 'closed'];
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
     // Daily Word spoiler-free runs per day (each member writes only their own key inside scores map).
     match /dailyword/{day} {
       allow read, create, update: if isMember();
