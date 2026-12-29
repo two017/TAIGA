@@ -103,6 +103,7 @@ fun GamesScreen(
     onSignalRoom: () -> Unit = {},
     onWealth: () -> Unit = {},
     onIntelligence: () -> Unit = {},
+    onChaosWorkshop: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val handTours = LocalHandTours.current
@@ -116,7 +117,7 @@ fun GamesScreen(
             BasicText("TGA", style = sans(800, 14.sp, SheetInk, tracking = (-0.2).sp))
         }
 
-        PlaySection(onHand = { HandLive.open = true }, onLudo = onPlayLudo, onPool = onAutoPool, onWatcher = onAutoLudo, onDotsBoxes = onDotsBoxes, onDailyWord = onDailyWord, onPool3D = onPool3D, onSignalRoom = onSignalRoom, onWealth = onWealth, onIntelligence = onIntelligence)
+        PlaySection(onHand = { HandLive.open = true }, onLudo = onPlayLudo, onPool = onAutoPool, onWatcher = onAutoLudo, onDotsBoxes = onDotsBoxes, onDailyWord = onDailyWord, onPool3D = onPool3D, onSignalRoom = onSignalRoom, onWealth = onWealth, onIntelligence = onIntelligence, onChaosWorkshop = onChaosWorkshop)
 
         // Your record, up front
         if (who == null) {

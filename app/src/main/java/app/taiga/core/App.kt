@@ -169,6 +169,7 @@ fun App(sil: Sil, art: Art) {
     var signalRoomOpen by remember { mutableStateOf(false) }
     var wealthOpen by remember { mutableStateOf(false) }
     var intelligenceOpen by remember { mutableStateOf(false) }
+    var chaosWorkshopOpen by remember { mutableStateOf(false) }
     var themes by remember { mutableStateOf<Map<String, ThemeChoice>>(emptyMap()) }
     var places by remember { mutableStateOf<Map<String, Place>>(emptyMap()) }
     var walkieDrops by remember { mutableStateOf<Map<String, VoiceDrop>>(emptyMap()) }
@@ -332,6 +333,7 @@ fun App(sil: Sil, art: Art) {
                         onSignalRoom = { signalRoomOpen = true },
                         onWealth = { wealthOpen = true },
                         onIntelligence = { intelligenceOpen = true },
+                        onChaosWorkshop = { chaosWorkshopOpen = true },
                     )
                     2 -> PlansScreen(who, verified, active = !forReal, onWho = { picking = true }, onForReal = { forReal = true }, preset = pitch, onPreset = { pitch = null }, onSketch = { sketch = true }, onTickets = { tickets = true }, matches = matches)
                     3 -> MuseumScreen(
@@ -446,13 +448,14 @@ fun App(sil: Sil, art: Art) {
         if (dotsBoxesOpen) DotsBoxesScreen(who, verified) { dotsBoxesOpen = false }
         if (dailyWordOpen) DailyWordScreen(who, verified) { dailyWordOpen = false }
         if (pool3dOpen) Pool3DScreen(who, verified) { pool3dOpen = false }
+        if (chaosWorkshopOpen) ChaosWorkshopScreen { chaosWorkshopOpen = false }
         if (signalRoomOpen) Grow(tapAt[0]) { SignalRoomScreen(me = who) { signalRoomOpen = false } }
         if (wealthOpen) Grow(tapAt[0]) { WealthScreen(matches = matches, me = who) { wealthOpen = false } }
         if (intelligenceOpen) Grow(tapAt[0]) { IntelligenceDivisionScreen(matches = matches, me = who) { intelligenceOpen = false } }
         val liveWagerGame = run {
             val openGame = game
             when {
-                wealthOpen || signalRoomOpen || intelligenceOpen -> null
+                wealthOpen || signalRoomOpen || intelligenceOpen || chaosWorkshopOpen -> null
                 pool3dOpen || bloobPool -> "pool"
                 HandLive.open -> "handc"
                 dotsBoxesOpen -> "dots"
@@ -492,7 +495,7 @@ fun App(sil: Sil, art: Art) {
         // full-screen play and drawing screens are flat: no edge blur and no page title laid over them
         val flat = ground || HandLive.open || pour || sketch || tickets || about || playlist || chain || h2h ||
             forReal || profile != null || game != null || room != null || story != null || deck != null || ludoPlay ||
-            walkie || vinyl || themesOpen || countdownOpen || dotsBoxesOpen || dailyWordOpen || pool3dOpen || signalRoomOpen
+            walkie || vinyl || themesOpen || countdownOpen || dotsBoxesOpen || dailyWordOpen || pool3dOpen || chaosWorkshopOpen || signalRoomOpen
         // Home draws its own header, and the blur would smear its text
         if (!bloobPool && !flat && tab != 0) EdgeBlur(rootHaze)
         if (!flat) TopChromeRow()

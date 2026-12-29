@@ -167,6 +167,7 @@ fun PlaySection(
     onSignalRoom: () -> Unit = {},
     onWealth: () -> Unit = {},
     onIntelligence: () -> Unit = {},
+    onChaosWorkshop: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val hair = SheetInk.copy(alpha = 0.35f)
@@ -195,6 +196,8 @@ fun PlaySection(
         }
         Spacer(Modifier.height(8.dp))
         PlayCard("POOL 3D", "3D table physics: jump shots, rail-frozen cue pitch, spin and off-table fly-outs", Color.Transparent, SheetInk, hair, Modifier.fillMaxWidth().heightIn(min = 82.dp)) { onPool3D() }
+        Spacer(Modifier.height(8.dp))
+        PlayCard("CHAOS WORKSHOP", "Deterministic 240Hz physics sandbox: fling orbs & crates, build chain reactions, snap & rewind.", Orange, OnAccent, null, Modifier.fillMaxWidth().heightIn(min = 84.dp)) { Fresh.mark(ctx, "chaos-workshop"); onChaosWorkshop() }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlayCard("BLOOB.IO POOL", "Logs the games you play on bloob.io", Color.Transparent, SheetInk, hair, Modifier.weight(1f).fillMaxHeight().heightIn(min = 104.dp)) { onPool() }

@@ -1,0 +1,791 @@
+package app.taiga
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.taiga.chaos.engine.Body
+import app.taiga.chaos.engine.ChaosRuleset
+import app.taiga.chaos.engine.DT
+import app.taiga.chaos.engine.GRAVITY
+import app.taiga.chaos.engine.GRAVITY_MAGNITUDE
+import app.taiga.chaos.engine.Material
+import app.taiga.chaos.engine.PhysicsSnapshot
+import app.taiga.chaos.engine.PhysicsWorld
+import app.taiga.chaos.engine.Rotation
+import app.taiga.chaos.engine.Shape
+import app.taiga.chaos.engine.StepResult
+import app.taiga.chaos.engine.V_MAX
+import app.taiga.chaos.engine.Vec2
+import app.taiga.chaos.engine.WorldStatus
+import app.taiga.chaos.scenario.SCENARIO_SCHEMA_VERSION
+import app.taiga.chaos.scenario.Scenario
+import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
+
+internal enum class ChaosPreset(val label: String) {
+    DOMINO("DOMINO"),
+    HOPPER("HOPPER"),
+    STACK("STACK"),
+    SANDBOX("LAB"),
+}
+
+internal enum class ChaosTool(val label: String) {
+    ORB("ORB"),
+    HEAVY("HEAVY"),
+    CRATE("CRATE"),
+    PLANK("PLANK"),
+}
+
+private const val ARENA_HALF_W = 4.0
+private const val ARENA_HEIGHT = 10.5
+private const val MAX_DYNAMIC_BODIES = 32
+private const val MAX_FLING_SPEED = 15.0
+
+private fun rotDeg(deg: Double): Rotation {
+    val rad = Math.toRadians(deg)
+    return Rotation.fromVector(cos(rad), sin(rad))
+}
+
+/** Static walled arena tiled from boxes well within R_CORNER_MAX = 2.0. */
+private fun buildArenaBounds(): List<Body> {
+    val wallMat = Material(restitution = 0.45, friction = 0.45)
+    val bodies = mutableListOf<Body>()
+    var id = 1
+    // Floor tiles: hx=1.0, hy=0.25 -> cornerRadius ~ 1.03 <= 2.0
+    for (x in listOf(-3.0, -1.0, 1.0, 3.0)) {
+        bodies += Body.static(id++, Shape.Box(1.0, 0.25), wallMat, Vec2(x, -0.25))
+    }
+    // Ceiling tiles
+    for (x in listOf(-3.0, -1.0, 1.0, 3.0)) {
+        bodies += Body.static(id++, Shape.Box(1.0, 0.25), wallMat, Vec2(x, ARENA_HEIGHT + 0.25))
+    }
+    // Left & right walls: hx=0.25, hy=1.5 -> cornerRadius ~ 1.52 <= 2.0
+    for (y in listOf(1.5, 4.5, 7.5, 9.5)) {
+        bodies += Body.static(id++, Shape.Box(0.25, 1.5), wallMat, Vec2(-ARENA_HALF_W - 0.25, y))
+        bodies += Body.static(id++, Shape.Box(0.25, 1.5), wallMat, Vec2(ARENA_HALF_W + 0.25, y))
+    }
+    return bodies
+}
+
+internal fun buildChaosScenario(preset: ChaosPreset): Scenario {
+    val bodies = buildArenaBounds().toMutableList()
+    var nextId = 100
+    val rampMat = Material(restitution = 0.35, friction = 0.30)
+    val crateMat = Material(restitution = 0.22, friction = 0.55)
+    val rubberMat = Material(restitution = 0.82, friction = 0.25)
+    val steelMat = Material(restitution = 0.50, friction = 0.30)
+
+    when (preset) {
+        ChaosPreset.DOMINO -> {
+            // Angled launch ramp on upper-left
+            bodies += Body.static(nextId++, Shape.Box(1.6, 0.14), rampMat, Vec2(-2.1, 6.2), rotDeg(-22.0))
+            // Rolling heavy striker ball
+            bodies += Body.dynamic(
+                id = nextId++,
+                shape = Shape.Circle(0.42),
+                material = steelMat,
+                mass = 4.5,
+                position = Vec2(-3.2, 7.3),
+                velocity = Vec2(2.6, 0.0),
+            )
+            // Row of standing dominoes on the floor
+            for (i in 0..5) {
+                bodies += Body.dynamic(
+                    id = nextId++,
+                    shape = Shape.Box(0.14, 0.92),
+                    material = crateMat,
+                    mass = 1.1,
+                    position = Vec2(-0.6 + i * 0.72, 0.94),
+                )
+            }
+            // Target bouncy orbs waiting at the far right
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.32), rubberMat, 0.9, Vec2(3.45, 0.40))
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.28), rubberMat, 0.7, Vec2(3.40, 1.15))
+        }
+
+        ChaosPreset.HOPPER -> {
+            // Zig-zag static deflectors
+            bodies += Body.static(nextId++, Shape.Box(1.45, 0.12), rampMat, Vec2(-1.7, 7.2), rotDeg(-24.0))
+            bodies += Body.static(nextId++, Shape.Box(1.45, 0.12), rampMat, Vec2(1.7, 5.1), rotDeg(24.0))
+            bodies += Body.static(nextId++, Shape.Box(1.45, 0.12), rampMat, Vec2(-1.5, 3.0), rotDeg(-20.0))
+            // Mixed orbs & tumbling crates dropping from top
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.34), rubberMat, 1.0, Vec2(-2.4, 9.2), Vec2(0.8, 0.0))
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.30), rubberMat, 0.8, Vec2(-1.3, 9.5), Vec2(-0.4, 0.0))
+            bodies += Body.dynamic(nextId++, Shape.Box(0.32, 0.32), crateMat, 1.4, Vec2(1.6, 8.8), Vec2(-1.2, 0.0), rotDeg(18.0), 3.0)
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.40), steelMat, 3.0, Vec2(0.3, 8.2), Vec2(1.1, -0.5))
+            bodies += Body.dynamic(nextId++, Shape.Box(0.55, 0.18), crateMat, 1.2, Vec2(-0.6, 7.6), Vec2(0.5, 0.0), rotDeg(-12.0), -2.5)
+        }
+
+        ChaosPreset.STACK -> {
+            // Pyramid of crates on the right
+            val size = 0.36
+            val baseX = 0.6
+            for (row in 0..3) {
+                val cols = 4 - row
+                val startX = baseX + row * (size * 1.05)
+                val y = size + 0.01 + row * (size * 2.02)
+                for (c in 0 until cols) {
+                    bodies += Body.dynamic(
+                        id = nextId++,
+                        shape = Shape.Box(size, size),
+                        material = crateMat,
+                        mass = 1.2,
+                        position = Vec2(startX + c * (size * 2.1), y),
+                    )
+                }
+            }
+            // High-speed cannonball aimed straight at the pyramid
+            bodies += Body.dynamic(
+                id = nextId++,
+                shape = Shape.Circle(0.44),
+                material = steelMat,
+                mass = 5.5,
+                position = Vec2(-3.0, 2.2),
+                velocity = Vec2(10.5, 2.2),
+            )
+        }
+
+        ChaosPreset.SANDBOX -> {
+            bodies += Body.static(nextId++, Shape.Box(1.3, 0.14), rampMat, Vec2(0.0, 3.6), rotDeg(12.0))
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.40), rubberMat, 1.2, Vec2(-1.2, 7.2), Vec2(2.0, 0.0))
+            bodies += Body.dynamic(nextId++, Shape.Box(0.45, 0.45), crateMat, 1.8, Vec2(1.4, 6.8), Vec2(-1.5, 0.0), rotDeg(20.0), 2.0)
+            bodies += Body.dynamic(nextId++, Shape.Box(0.85, 0.16), crateMat, 1.5, Vec2(0.0, 5.2), Vec2.ZERO, rotDeg(-10.0), -1.0)
+        }
+    }
+
+    return Scenario(
+        schemaVersion = SCENARIO_SCHEMA_VERSION,
+        engineVersion = ChaosRuleset.MVP.engineVersion,
+        fixedDt = DT,
+        gravity = GRAVITY,
+        bodies = bodies,
+        ruleset = ChaosRuleset.MVP,
+    )
+}
+
+private fun makeSpawnBody(tool: ChaosTool, id: Int, pos: Vec2, vel: Vec2): Body {
+    val speed = hypot(vel.x, vel.y)
+    val clampedVel = if (speed > MAX_FLING_SPEED && speed > 0.0) {
+        val k = MAX_FLING_SPEED / speed
+        Vec2(vel.x * k, vel.y * k)
+    } else {
+        vel
+    }
+    val safePos = Vec2(
+        pos.x.coerceIn(-ARENA_HALF_W + 0.65, ARENA_HALF_W - 0.65),
+        pos.y.coerceIn(0.65, ARENA_HEIGHT - 0.65),
+    )
+    return when (tool) {
+        ChaosTool.ORB -> Body.dynamic(
+            id = id,
+            shape = Shape.Circle(0.34),
+            material = Material(restitution = 0.84, friction = 0.22),
+            mass = 1.0,
+            position = safePos,
+            velocity = clampedVel,
+        )
+        ChaosTool.HEAVY -> Body.dynamic(
+            id = id,
+            shape = Shape.Circle(0.46),
+            material = Material(restitution = 0.48, friction = 0.30),
+            mass = 5.0,
+            position = safePos,
+            velocity = clampedVel,
+        )
+        ChaosTool.CRATE -> Body.dynamic(
+            id = id,
+            shape = Shape.Box(0.38, 0.38),
+            material = Material(restitution = 0.25, friction = 0.55),
+            mass = 1.6,
+            position = safePos,
+            velocity = clampedVel,
+            rotation = rotDeg(14.0),
+            angularVelocity = (clampedVel.x * 0.4).coerceIn(-12.0, 12.0),
+        )
+        ChaosTool.PLANK -> Body.dynamic(
+            id = id,
+            shape = Shape.Box(0.88, 0.16),
+            material = Material(restitution = 0.28, friction = 0.50),
+            mass = 2.0,
+            position = safePos,
+            velocity = clampedVel,
+            rotation = rotDeg(-8.0),
+            angularVelocity = (-clampedVel.x * 0.35).coerceIn(-12.0, 12.0),
+        )
+    }
+}
+
+private fun totalMechanicalEnergyJ(bodies: List<Body>): Double {
+    var total = 0.0
+    for (b in bodies) {
+        if (b.isStatic) continue
+        val v2 = b.velocity.x * b.velocity.x + b.velocity.y * b.velocity.y
+        val keTrans = 0.5 * b.mass * v2
+        val keRot = 0.5 * b.inertia * b.angularVelocity * b.angularVelocity
+        val pe = b.mass * GRAVITY_MAGNITUDE * b.position.y.coerceAtLeast(0.0)
+        total += keTrans + keRot + pe
+    }
+    return total
+}
+
+private data class ViewportTransform(
+    val scale: Float,
+    val originX: Float,
+    val originY: Float,
+) {
+    fun toScreen(world: Vec2): Offset = Offset(
+        x = originX + (world.x.toFloat() * scale),
+        y = originY - (world.y.toFloat() * scale),
+    )
+
+    fun toWorld(screen: Offset): Vec2 = Vec2(
+        x = ((screen.x - originX) / scale).toDouble(),
+        y = ((originY - screen.y) / scale).toDouble(),
+    )
+}
+
+private fun computeViewport(canvasSize: IntSize): ViewportTransform {
+    val w = canvasSize.width.toFloat().coerceAtLeast(1f)
+    val h = canvasSize.height.toFloat().coerceAtLeast(1f)
+    val pad = 16f
+    val worldW = (ARENA_HALF_W * 2.0 + 0.6).toFloat()
+    val worldH = (ARENA_HEIGHT + 0.6).toFloat()
+    val scale = min((w - pad * 2f) / worldW, (h - pad * 2f) / worldH).coerceAtLeast(10f)
+    val originX = w * 0.5f
+    val originY = h - pad - (0.3f * scale)
+    return ViewportTransform(scale, originX, originY)
+}
+
+private fun colorForBody(b: Body): Color {
+    if (b.isStatic) return Color(0xFF23252A)
+    return when {
+        b.shape is Shape.Circle && b.mass >= 4.0 -> Color(0xFFE0E4EC) // steel ball
+        b.shape is Shape.Circle -> Orange
+        b.id % 3 == 0 -> Color(0xFF4CD964)
+        b.id % 3 == 1 -> Color(0xFFF3F3EF)
+        else -> Color(0xFFFFA938)
+    }
+}
+
+@Composable
+fun ChaosWorkshopScreen(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+
+    var preset by remember { mutableStateOf(ChaosPreset.DOMINO) }
+    var world by remember { mutableStateOf(PhysicsWorld.create(buildChaosScenario(ChaosPreset.DOMINO))) }
+    var running by remember { mutableStateOf(true) }
+    var ticksPerFrame by remember { mutableIntStateOf(4) } // 4 * (1/240s) = 60Hz real-time
+    var tool by remember { mutableStateOf(ChaosTool.ORB) }
+    var checkpoint by remember { mutableStateOf<PhysicsSnapshot?>(null) }
+    var statusBanner by remember { mutableStateOf<String?>("Drag anywhere on the grid to sling a body — tap to drop.") }
+
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var dragStart by remember { mutableStateOf<Offset?>(null) }
+    var dragNow by remember { mutableStateOf<Offset?>(null) }
+
+    fun loadPreset(next: ChaosPreset) {
+        preset = next
+        world = PhysicsWorld.create(buildChaosScenario(next))
+        checkpoint = null
+        running = true
+        statusBanner = "Loaded ${next.label} · 240Hz deterministic physics"
+    }
+
+    fun stepWorld(steps: Int) {
+        var cur = world
+        repeat(steps) {
+            if (cur.status !is WorldStatus.Running) return@repeat
+            when (val res = cur.step()) {
+                is StepResult.Advanced -> cur = res.world
+                is StepResult.Rejected -> {
+                    cur = res.world
+                    running = false
+                    statusBanner = "Engine guard: ${res.failure.code.name} at tick ${res.failure.failedTick}"
+                    return@repeat
+                }
+            }
+        }
+        world = cur
+    }
+
+    fun spawnFromGesture(startPx: Offset, endPx: Offset) {
+        val vp = computeViewport(canvasSize)
+        val spawnPos = vp.toWorld(startPx)
+        val dx = startPx.x - endPx.x
+        val dy = startPx.y - endPx.y
+        val distPx = hypot(dx.toDouble(), dy.toDouble())
+        val vel = if (distPx < 14.0) {
+            Vec2.ZERO
+        } else {
+            // Slingshot pulls back -> launches opposite; convert screen Y-down to world Y-up
+            val vx = (dx / vp.scale) * 3.8
+            val vy = (-dy / vp.scale) * 3.8
+            Vec2(vx, vy)
+        }
+
+        val currentBodies = world.bodies
+        val staticBodies = currentBodies.filter { it.isStatic }
+        val dynamicBodies = currentBodies.filter { !it.isStatic }
+        val keptDynamic = if (dynamicBodies.size >= MAX_DYNAMIC_BODIES) {
+            dynamicBodies.drop(dynamicBodies.size - MAX_DYNAMIC_BODIES + 1)
+        } else {
+            dynamicBodies
+        }
+        val nextId = ((currentBodies.maxOfOrNull { it.id } ?: 100) + 1)
+        val added = makeSpawnBody(tool, nextId, spawnPos, vel)
+
+        val rebuilt = runCatching {
+            val scenario = Scenario(
+                schemaVersion = SCENARIO_SCHEMA_VERSION,
+                engineVersion = ChaosRuleset.MVP.engineVersion,
+                fixedDt = DT,
+                gravity = GRAVITY,
+                bodies = staticBodies + keptDynamic + added,
+                ruleset = ChaosRuleset.MVP,
+            )
+            PhysicsWorld.create(scenario)
+        }
+        if (rebuilt.isSuccess) {
+            world = rebuilt.getOrThrow()
+            val spd = hypot(added.velocity.x, added.velocity.y)
+            statusBanner = "Spawned ${tool.label} #${added.id} at ${String.format(Locale.US, "%.1f", spd)} m/s"
+        } else {
+            statusBanner = "Spawn blocked: ${rebuilt.exceptionOrNull()?.message ?: "out of bounds"}"
+        }
+    }
+
+    fun triggerShockwave() {
+        val bodies = world.bodies.map { b ->
+            if (b.isStatic) {
+                b
+            } else {
+                val kickX = (b.position.x * 1.4).coerceIn(-6.0, 6.0)
+                val kickY = 7.5
+                var vx = b.velocity.x + kickX
+                var vy = b.velocity.y + kickY
+                val spd = hypot(vx, vy)
+                if (spd > V_MAX - 1.5 && spd > 0.0) {
+                    val k = (V_MAX - 1.5) / spd
+                    vx *= k
+                    vy *= k
+                }
+                Body.dynamic(
+                    id = b.id,
+                    shape = b.shape,
+                    material = b.material,
+                    mass = b.mass,
+                    position = b.position,
+                    velocity = Vec2(vx, vy),
+                    rotation = b.rotation,
+                    angularVelocity = (b.angularVelocity + if (b.id % 2 == 0) 4.0 else -4.0).coerceIn(-30.0, 30.0),
+                )
+            }
+        }
+        runCatching {
+            PhysicsWorld.create(
+                Scenario(
+                    schemaVersion = SCENARIO_SCHEMA_VERSION,
+                    engineVersion = ChaosRuleset.MVP.engineVersion,
+                    fixedDt = DT,
+                    gravity = GRAVITY,
+                    bodies = bodies,
+                    ruleset = ChaosRuleset.MVP,
+                ),
+            )
+        }.onSuccess {
+            world = it
+            running = true
+            statusBanner = "Shockwave impulse applied across dynamic bodies."
+        }
+    }
+
+    // 60fps Compose frame clock driving fixed 240Hz deterministic physics steps
+    LaunchedEffect(running, ticksPerFrame) {
+        while (running) {
+            withFrameNanos {
+                stepWorld(ticksPerFrame)
+            }
+        }
+    }
+
+    val dynCount = remember(world) { world.bodies.count { !it.isStatic } }
+    val totalEnergy = remember(world) { totalMechanicalEnergyJ(world.bodies) }
+    val shortHash = remember(world.tick, world.bodies.size) { world.stateHash().take(8) }
+    val hair = Paper.copy(alpha = 0.22f)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Black)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        // Top Header + Presets
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    BasicText("TAIGA  /  PHYSICS ENGINE", style = geo(700, 8.5.sp, Orange, tracking = 1.4.sp))
+                    BasicText("CHAOS WORKSHOP", style = sans(900, 22.sp, Paper, tracking = (-0.8).sp))
+                }
+                BasicText(
+                    "CLOSE ✕",
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Paper.copy(alpha = 0.10f))
+                        .press("cw-close") { onBack() }
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    style = geo(700, 8.5.sp, Paper, tracking = 0.9.sp),
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Preset selector row
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ChaosPreset.entries.forEach { p ->
+                    val active = preset == p
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (active) Orange else Paper.copy(alpha = 0.06f))
+                            .border(1.dp, if (active) Orange else hair, RoundedCornerShape(6.dp))
+                            .press("cw-preset-${p.name}") { loadPreset(p) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(p.label, style = geo(700, 8.sp, if (active) OnAccent else Paper, tracking = 0.7.sp))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Live Telemetry Strip
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Paper.copy(alpha = 0.05f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText("T:${world.tick}", style = geo(700, 8.sp, Orange, tracking = 0.5.sp))
+                BasicText("BODIES:$dynCount", style = geo(700, 8.sp, Paper.copy(alpha = 0.8f), tracking = 0.4.sp))
+                BasicText(
+                    "E:${String.format(Locale.US, "%.0fJ", totalEnergy)}",
+                    style = geo(700, 8.sp, Paper.copy(alpha = 0.8f), tracking = 0.4.sp),
+                )
+                BasicText("#$shortHash", style = geo(700, 8.sp, Paper.copy(alpha = 0.55f), tracking = 0.5.sp))
+            }
+        }
+
+        // Interactive Physics Canvas
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF0B0C0E))
+                .border(1.dp, if (world.status is WorldStatus.Failed) Orange else hair, RoundedCornerShape(12.dp))
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(tool) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val start = down.position
+                        dragStart = start
+                        dragNow = start
+                        var last = start
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            last = change.position
+                            dragNow = last
+                            if (!change.pressed) break
+                            change.consume()
+                        }
+                        dragStart = null
+                        dragNow = null
+                        spawnFromGesture(start, last)
+                    }
+                },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val vp = computeViewport(IntSize(size.width.toInt(), size.height.toInt()))
+                val gridColor = Paper.copy(alpha = 0.07f)
+
+                // 1-meter drafting grid
+                for (gx in -4..4) {
+                    val top = vp.toScreen(Vec2(gx.toDouble(), ARENA_HEIGHT))
+                    val bot = vp.toScreen(Vec2(gx.toDouble(), 0.0))
+                    drawLine(gridColor, top, bot, strokeWidth = 1f)
+                }
+                for (gy in 0..10) {
+                    val left = vp.toScreen(Vec2(-ARENA_HALF_W, gy.toDouble()))
+                    val right = vp.toScreen(Vec2(ARENA_HALF_W, gy.toDouble()))
+                    drawLine(gridColor, left, right, strokeWidth = 1f)
+                }
+
+                // Draw every physics body (static + dynamic)
+                world.bodies.forEach { b ->
+                    val center = vp.toScreen(b.position)
+                    val deg = -Math.toDegrees(atan2(b.rotation.s, b.rotation.c)).toFloat()
+                    val fill = colorForBody(b)
+                    val strokeColor = if (b.isStatic) Paper.copy(alpha = 0.28f) else Black.copy(alpha = 0.55f)
+
+                    when (val shape = b.shape) {
+                        is Shape.Circle -> {
+                            val rPx = shape.radius.toFloat() * vp.scale
+                            drawCircle(color = fill, radius = rPx, center = center)
+                            drawCircle(color = strokeColor, radius = rPx, center = center, style = Stroke(width = 2f))
+                            // Orientation spoke so spin is clearly visible
+                            val spokeEnd = Offset(
+                                x = center.x + (b.rotation.c.toFloat() * rPx * 0.85f),
+                                y = center.y - (b.rotation.s.toFloat() * rPx * 0.85f),
+                            )
+                            drawLine(Black.copy(alpha = 0.7f), center, spokeEnd, strokeWidth = 2.5f)
+                        }
+
+                        is Shape.Box -> {
+                            val wPx = (shape.hx * 2.0).toFloat() * vp.scale
+                            val hPx = (shape.hy * 2.0).toFloat() * vp.scale
+                            val topLeft = Offset(center.x - wPx * 0.5f, center.y - hPx * 0.5f)
+                            rotate(degrees = deg, pivot = center) {
+                                drawRect(color = fill, topLeft = topLeft, size = Size(wPx, hPx))
+                                drawRect(
+                                    color = strokeColor,
+                                    topLeft = topLeft,
+                                    size = Size(wPx, hPx),
+                                    style = Stroke(width = if (b.isStatic) 1.5f else 2f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Slingshot aim preview overlay
+                val s0 = dragStart
+                val s1 = dragNow
+                if (s0 != null && s1 != null) {
+                    val launchTip = Offset(s0.x + (s0.x - s1.x), s0.y + (s0.y - s1.y))
+                    drawCircle(
+                        color = Orange.copy(alpha = 0.30f),
+                        radius = 0.36f * vp.scale,
+                        center = s0,
+                    )
+                    drawLine(
+                        color = Paper.copy(alpha = 0.35f),
+                        start = s0,
+                        end = s1,
+                        strokeWidth = 2f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)),
+                    )
+                    drawLine(
+                        color = Orange,
+                        start = s0,
+                        end = launchTip,
+                        strokeWidth = 4f,
+                    )
+                    drawCircle(color = Orange, radius = 6f, center = launchTip)
+                }
+            }
+
+            // Status toast overlay at bottom of arena
+            statusBanner?.let { msg ->
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    BasicText(msg, style = sans(500, 10.5.sp, Paper.copy(alpha = 0.86f)))
+                }
+            }
+        }
+
+        // Bottom Controls Dock
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            // Spawn tool palette
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ChaosTool.entries.forEach { t ->
+                    val active = tool == t
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (active) Paper else Paper.copy(alpha = 0.07f))
+                            .border(1.dp, if (active) Paper else hair, RoundedCornerShape(6.dp))
+                            .press("cw-tool-${t.name}") { tool = t }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText("+ ${t.label}", style = geo(700, 8.sp, if (active) Black else Paper, tracking = 0.6.sp))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Simulation playback & deterministic checkpoint row
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(
+                    Modifier
+                        .weight(1.2f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (running) Orange else Paper.copy(alpha = 0.14f))
+                        .press("cw-play") {
+                            if (world.status is WorldStatus.Running) running = !running
+                            else loadPreset(preset)
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        if (running) "PAUSE" else "PLAY",
+                        style = geo(700, 8.sp, if (running) OnAccent else Paper, tracking = 0.7.sp),
+                    )
+                }
+
+                Box(
+                    Modifier
+                        .weight(0.9f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Paper.copy(alpha = 0.08f))
+                        .press("cw-step") {
+                            running = false
+                            stepWorld(1)
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText("+1T", style = geo(700, 8.sp, Paper, tracking = 0.6.sp))
+                }
+
+                Box(
+                    Modifier
+                        .weight(0.9f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Paper.copy(alpha = 0.08f))
+                        .press("cw-speed") {
+                            ticksPerFrame = when (ticksPerFrame) {
+                                4 -> 2
+                                2 -> 1
+                                else -> 4
+                            }
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val spdLbl = when (ticksPerFrame) {
+                        1 -> "0.25x"
+                        2 -> "0.5x"
+                        else -> "1.0x"
+                    }
+                    BasicText(spdLbl, style = geo(700, 8.sp, Orange, tracking = 0.5.sp))
+                }
+
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Paper.copy(alpha = 0.08f))
+                        .press("cw-shock") { triggerShockwave() }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText("SHOCK", style = geo(700, 8.sp, Orange, tracking = 0.6.sp))
+                }
+
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (checkpoint != null) Orange.copy(alpha = 0.25f) else Paper.copy(alpha = 0.08f))
+                        .press("cw-snap") {
+                            if (world.status is WorldStatus.Running) {
+                                val snap = world.snapshot()
+                                checkpoint = snap
+                                statusBanner = "Checkpoint saved at T:${snap.tick} (#${snap.stateHash.take(8)})"
+                            }
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText("SNAP", style = geo(700, 8.sp, Paper, tracking = 0.6.sp))
+                }
+
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Paper.copy(alpha = 0.08f))
+                        .press("cw-restore") {
+                            val snap = checkpoint
+                            if (snap != null) {
+                                world = snap.restore()
+                                statusBanner = "Restored exact tick T:${snap.tick} (#${snap.stateHash.take(8)})"
+                            } else {
+                                loadPreset(preset)
+                            }
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        if (checkpoint != null) "REWIND" else "RESET",
+                        style = geo(700, 8.sp, Paper, tracking = 0.5.sp),
+                    )
+                }
+            }
+        }
+    }
+}
