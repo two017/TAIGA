@@ -210,72 +210,117 @@ private fun UpText(text: String, style: TextStyle, modifier: Modifier = Modifier
 @Composable
 fun PastSeasonsScreen(game: String, past: List<GameSeason>, onOpen: (Int) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    val gameName = (GAMES.firstOrNull { it.key == game }?.name ?: game).uppercase()
     // Position in cards, fractional while a finger is on it
     val at = remember(past.size) { androidx.compose.animation.core.Animatable((past.size - 1).coerceAtLeast(0).toFloat()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    fun settle(to: Float) { scope.launch { at.animateTo(to.coerceIn(0f, (past.size - 1).coerceAtLeast(0).toFloat()), spring(dampingRatio = 0.9f, stiffness = 260f)) } }
+    val settleJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun settle(to: Float) {
+        settleJob.value?.cancel()
+        settleJob.value = scope.launch {
+            at.animateTo(to.coerceIn(0f, (past.size - 1).coerceAtLeast(0).toFloat()), spring(dampingRatio = 0.9f, stiffness = 260f))
+        }
+    }
     val tours = LocalHandTours.current
-    Column(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding()) {
-        BasicText("${GAMES.firstOrNull { it.key == game }?.name ?: game} · PAST SEASONS".uppercase(), Modifier.padding(18.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
-        if (past.isEmpty()) BasicText("No finished seasons yet.", Modifier.padding(18.dp), style = sans(600, 15.sp, Paper))
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(bottom = 100.dp)) {
-            val shown = minOf(3, past.size)
-            val sliver = 56.dp
-            val gap = 8.dp
-            val wide = maxWidth - 24.dp - (sliver + gap) * (shown - 1)
-            val stride = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth * 0.5f).toPx() }.coerceAtLeast(1f)
-            val pos = at.value
-            val first = (pos - 1f).coerceIn(0f, (past.size - shown).toFloat().coerceAtLeast(0f))
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 12.dp).pointerInput(past.size) {
-                    val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                    var start = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { speed.resetTracking(); start = at.value },
-                        onDragEnd = {
-                            // A flick moves one card on; a slow drag settles on the nearest
-                            val v = speed.calculateVelocity().x
-                            settle(if (kotlin.math.abs(v) > 700f) kotlin.math.round(start) - kotlin.math.sign(v) else kotlin.math.round(at.value))
-                        },
-                        onDragCancel = { settle(kotlin.math.round(at.value)) },
-                    ) { change, dx ->
-                        speed.addPosition(change.uptimeMillis, change.position)
-                        change.consume()
-                        scope.launch { at.snapTo((at.value - dx / stride).coerceIn(0f, (past.size - 1).toFloat())) }
-                    }
-                },
+    val avatars = LocalAvatars.current
+    // Resolve the four member photos once at composable scope so swiping never reloads or blinks bitmaps
+    val memberPhotos = mapOf(
+        "ARYR" to rememberDayLayers(avatars["ARYR"]),
+        "ARYK" to rememberDayLayers(avatars["ARYK"]),
+        "NIKK" to rememberDayLayers(avatars["NIKK"]),
+        "AYUR" to rememberDayLayers(avatars["AYUR"]),
+    )
+    Column(
+        Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 18.dp, bottom = 10.dp)) {
+            BasicText("$gameName · ${past.size} FINISHED", style = geo(700, 10.sp, Orange, tracking = 1.4.sp))
+            Spacer(Modifier.height(6.dp))
+            BasicText(
+                "Past\nseasons",
+                style = sans(900, 52.sp, Paper, tracking = (-2.2).sp, line = 46.sp),
+            )
+        }
+        if (past.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                BasicText("No finished seasons yet.", style = sans(600, 15.sp, Paper.copy(alpha = 0.65f)))
+            }
+        } else {
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(bottom = 84.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                past.forEachIndexed { i, s ->
-                    // How much of this card is in the window, and how much of the open share it holds
-                    val seen = minOf(i - first + 1f, first + shown - i, 1f).coerceAtLeast(0f)
-                    if (seen <= 0f) return@forEachIndexed
-                    val focus = (1f - kotlin.math.abs(i - pos)).coerceAtLeast(0f)
-                    val width = (sliver + (wide - sliver) * focus) * seen
-                    val open = focus > 0.5f
-                    val names = championsOf(s)
-                    val photo = rememberDayLayers(LocalAvatars.current[names.firstOrNull()])
-                    val places = tours.firstOrNull { (id, d) -> game == "handc" && ((d["at"] as? Number)?.toLong() ?: id.toLongOrNull()) == s.days.first().at }
-                        ?.let { Tourney.placings(it.second) }
-                        ?: ORDER.filter { n -> s.days.any { n in it.scores || n in it.order } }
-                            .sortedByDescending { n -> s.days.sumOf { m -> if (m.order.isNotEmpty()) ludoPointsForOrder(m.order)[n] ?: 0 else m.scores[n] ?: 0 } }
-                    Box(
-                        Modifier.padding(end = gap * seen).width(width).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(Orange)
-                            .pointerInput(i, open) { detectTapGestures { if (open) onOpen(s.n) else settle(i.toFloat()) } },
+                BoxWithConstraints(Modifier.fillMaxWidth().height(420.dp)) {
+                    val shown = minOf(3, past.size)
+                    val sliver = 54.dp
+                    val gap = 8.dp
+                    val wide = maxWidth - 24.dp - (sliver + gap) * (shown - 1)
+                    val stride = with(LocalDensity.current) { (maxWidth * 0.5f).toPx() }.coerceAtLeast(1f)
+                    val pos = at.value
+                    val first = (pos - 1f).coerceIn(0f, (past.size - shown).toFloat().coerceAtLeast(0f))
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 12.dp).pointerInput(past.size) {
+                            val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                            var start = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    settleJob.value?.cancel()
+                                    speed.resetTracking()
+                                    start = at.value
+                                },
+                                onDragEnd = {
+                                    // A flick moves one card on; a slow drag settles on the nearest
+                                    val v = speed.calculateVelocity().x
+                                    settle(if (kotlin.math.abs(v) > 700f) kotlin.math.round(start) - kotlin.math.sign(v) else kotlin.math.round(at.value))
+                                },
+                                onDragCancel = { settle(kotlin.math.round(at.value)) },
+                            ) { change, dx ->
+                                speed.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                scope.launch { at.snapTo((at.value - dx / stride).coerceIn(0f, (past.size - 1).toFloat())) }
+                            }
+                        },
                     ) {
-                        if (photo != null) androidx.compose.foundation.Image(
-                            photo, null, Modifier.requiredWidth(wide).fillMaxHeight().align(Alignment.Center),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        )
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Black.copy(alpha = if (open) 0.95f else 0.6f))))
-                        if (open) Box(Modifier.requiredWidth(wide).fillMaxHeight().align(Alignment.Center).graphicsLayer { alpha = ((focus - 0.5f) * 2f).coerceIn(0f, 1f) }) {
-                            UpText("SEASON ${seasonNumber(s.n)}", sans(900, 40.sp, Paper, tracking = (-1.6).sp), Modifier.padding(14.dp))
-                            Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
-                                BasicText(names.joinToString(" × ").ifBlank { "—" }, style = sans(900, 46.sp, Paper, tracking = (-2).sp), maxLines = 1, softWrap = false)
-                                places.drop(names.size).take(3).forEachIndexed { k, n ->
-                                    BasicText("${k + 1 + names.size}   $n", style = sans(700, 15.sp, Paper.copy(alpha = 0.8f)))
+                        past.forEachIndexed { i, s ->
+                            // Keep a small window composed and keyed by season number so cards never swap image slots mid-swipe
+                            val seen = minOf(i - first + 1f, first + shown - i, 1f).coerceAtLeast(0f)
+                            if (seen <= 0.001f) return@forEachIndexed
+                            androidx.compose.runtime.key(s.n) {
+                                val focus = (1f - kotlin.math.abs(i - pos)).coerceAtLeast(0f)
+                                val width = (sliver + (wide - sliver) * focus) * seen
+                                val open = focus > 0.5f
+                                val labelAlpha = ((focus - 0.35f) / 0.55f).coerceIn(0f, 1f)
+                                val names = championsOf(s)
+                                val photo = memberPhotos[names.firstOrNull()]
+                                val places = remember(s.n, tours) {
+                                    tours.firstOrNull { (id, d) -> game == "handc" && ((d["at"] as? Number)?.toLong() ?: id.toLongOrNull()) == s.days.first().at }
+                                        ?.let { Tourney.placings(it.second) }
+                                        ?: ORDER.filter { n -> s.days.any { n in it.scores || n in it.order } }
+                                            .sortedByDescending { n -> s.days.sumOf { m -> if (m.order.isNotEmpty()) ludoPointsForOrder(m.order)[n] ?: 0 else m.scores[n] ?: 0 } }
                                 }
-                                ArrowText("FULL RECORD →", Modifier.padding(top = 12.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
+                                Box(
+                                    Modifier.padding(end = gap * seen).width(width).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(Orange)
+                                        .pointerInput(s.n, open) { detectTapGestures { if (open) onOpen(s.n) else settle(i.toFloat()) } },
+                                ) {
+                                    if (photo != null) androidx.compose.foundation.Image(
+                                        photo, null, Modifier.requiredWidth(wide).fillMaxHeight().align(Alignment.Center),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    )
+                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                                        0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Black.copy(alpha = 0.6f + 0.35f * labelAlpha))))
+                                    if (labelAlpha > 0.01f) {
+                                        Box(Modifier.requiredWidth(wide).fillMaxHeight().align(Alignment.Center).graphicsLayer { alpha = labelAlpha }) {
+                                            UpText("SEASON ${seasonNumber(s.n)}", sans(900, 38.sp, Paper, tracking = (-1.6).sp), Modifier.padding(14.dp))
+                                            Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+                                                BasicText(names.joinToString(" × ").ifBlank { "—" }, style = sans(900, 44.sp, Paper, tracking = (-2).sp), maxLines = 1, softWrap = false)
+                                                places.drop(names.size).take(3).forEachIndexed { k, n ->
+                                                    BasicText("${k + 1 + names.size}   $n", style = sans(700, 15.sp, Paper.copy(alpha = 0.8f)))
+                                                }
+                                                ArrowText("FULL RECORD →", Modifier.padding(top = 12.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
