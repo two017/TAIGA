@@ -190,8 +190,8 @@ fun PlaySection(
         PlayCard("THE SIGNAL ROOM", "Bayesian case files. Weigh evidence, update the odds, and score your confidence.", Orange, OnAccent, null, Modifier.fillMaxWidth().heightIn(min = 88.dp)) { Fresh.mark(ctx, "signal-room"); onSignalRoom() }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayCard("TAIGA WEALTH", "Internal TGC index, audited ledger & leadership asset.", Black, Paper, null, Modifier.weight(1f).heightIn(min = 88.dp)) { onWealth() }
-            PlayCard("INTELLIGENCE", "Five-agent analyst division & evidence dossiers.", Black, Paper, null, Modifier.weight(1f).heightIn(min = 88.dp)) { onIntelligence() }
+            PlayCard("TAIGA WEALTH", "Internal TGC index, audited ledger & leadership asset.", Color.Transparent, SheetInk, hair, Modifier.weight(1f).heightIn(min = 88.dp)) { onWealth() }
+            PlayCard("INTELLIGENCE", "Five-agent analyst division & evidence dossiers.", Color.Transparent, SheetInk, hair, Modifier.weight(1f).heightIn(min = 88.dp)) { onIntelligence() }
         }
         Spacer(Modifier.height(8.dp))
         PlayCard("POOL 3D", "3D table physics: jump shots, rail-frozen cue pitch, spin and off-table fly-outs", Color.Transparent, SheetInk, hair, Modifier.fillMaxWidth().heightIn(min = 82.dp)) { onPool3D() }

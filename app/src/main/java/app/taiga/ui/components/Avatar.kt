@@ -200,7 +200,7 @@ class AvatarArt(val name: String, val doc: AvatarDoc, private val full: Bitmap) 
             val px = pixels(w, h)
             val out = PhotoStyles.risoInk(
                 px, w, h, AMOUNT, ink, maskAt(w, h, px), seed,
-                fadeLeft = if (fadeLeft) 0.14f else 0f, fadeRight = if (fadeRight) 0.14f else 0f, fadeTop = 0.05f,
+                fadeLeft = if (fadeLeft) 0.14f else 0f, fadeRight = if (fadeRight) 0.14f else 0f, fadeTop = 0f,
             )
             Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
         }

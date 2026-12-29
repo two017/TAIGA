@@ -83,7 +83,7 @@ private fun DayPortrait(name: String, width: Dp, modifier: Modifier, fadeLeft: B
         // the top and the inner side sit inside the poster, so they fade; the foot and the outer side bleed off
         Canvas(
             modifier.size(width, width * (Art.PH / Art.PW))
-                .feather(left = if (fadeLeft) 0.16f else 0f, right = if (fadeRight) 0.16f else 0f, top = 0.06f),
+                .feather(left = if (fadeLeft) 0.16f else 0f, right = if (fadeRight) 0.16f else 0f),
         ) {
             drawImage(
                 day,
