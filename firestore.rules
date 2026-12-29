@@ -193,6 +193,27 @@ service cloud.firestore {
       allow delete: if isMember();
     }
 
+    // Carrom 3D online matches (1v1 & 2v2 ICF rules + live shot state).
+    match /carrom/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && me() in request.resource.data.players
+        && request.resource.data.status == 'open'
+        && request.resource.data.players is list
+        && request.resource.data.players.size() in [2, 4]
+        && request.resource.data.discs is list
+        && request.resource.data.discs.size() == 20;
+      allow update: if isMember() && (
+        me() in resource.data.players
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['presence'])
+          && request.resource.data.presence.diff(resource.data.presence).affectedKeys().hasOnly([me()])
+        )
+      );
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
     // Daily Word spoiler-free runs per day (each member writes only their own key inside scores map).
     match /dailyword/{day} {
       allow read, create, update: if isMember();
