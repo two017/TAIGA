@@ -148,6 +148,24 @@ service cloud.firestore {
         && request.resource.data.audio.size() < 80000;
     }
 
+    // Shared meme audio clips uploaded by members (base64, <= 330 KB raw).
+    match /sounds/{id} {
+      function validSound(d) {
+        return d.keys().hasOnly(['label', 'trigger', 'mime', 'audio', 'by', 'at'])
+          && d.keys().hasAll(['label', 'trigger', 'mime', 'audio', 'by', 'at'])
+          && d.by == me()
+          && d.label is string && d.label.size() > 0 && d.label.size() <= 40
+          && d.trigger is string && d.trigger in ['boom', 'scratch', 'soft_break', 'jump', 'win', 'duck', 'wicket', 'capture', 'forfeit', 'bumper', 'word_fail', 'board']
+          && d.mime is string && d.mime in ['audio/mpeg', 'audio/ogg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/webm']
+          && d.audio is string && d.audio.size() > 0 && d.audio.size() < 460000
+          && d.at is int && d.at > 0;
+      }
+      allow read: if isMember();
+      allow create: if isMember() && validSound(request.resource.data);
+      allow update: if isMember() && resource.data.by == me() && validSound(request.resource.data);
+      allow delete: if isMember() && resource.data.by == me();
+    }
+
     // Now playing: whatever track each person is spinning, synced passively. Everyone reads; you write only your own.
     match /nowplaying/{name} {
       allow read: if isMember();
