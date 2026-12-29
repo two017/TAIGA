@@ -1,5 +1,9 @@
 package app.taiga
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -197,135 +201,60 @@ private fun UpText(text: String, style: TextStyle, modifier: Modifier = Modifier
 }
 
 /**
- * Every finished season on one yellow screen: the season and its champion as two huge lines that
- * read upward from the bottom edge, one longer than the other. Tap a pair to open that season.
+ * Finished seasons as a column carousel: one stands open with its champion, the rest wait as slivers of
+ * their own champion's photo. Tap a sliver to open it, and the open one for the full record.
  */
 @Composable
 fun PastSeasonsScreen(game: String, past: List<GameSeason>, onOpen: (Int) -> Unit, onBack: () -> Unit) {
-    var picked by remember { mutableStateOf<GameSeason?>(null) }
-    var shown by remember { mutableStateOf<GameSeason?>(null) }
-    BackHandler { if (picked != null) picked = null else onBack() }
-    val p by animateFloatAsState(if (picked != null) 1f else 0f, spring(dampingRatio = 0.82f, stiffness = 260f), label = "rail")
-    BoxWithConstraints(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
-        val full = maxWidth
-        val fullH = maxHeight
-        // the record underneath, uncovered as the card slides into a rail
-        shown?.let { s ->
-            Column(Modifier.fillMaxSize().statusBarsPadding().padding(start = 90.dp, end = 18.dp, top = 24.dp)) {
-                BasicText(seasonNumber(s.n), style = sans(900, 150.sp, Orange, tracking = (-8).sp), softWrap = false)
-                BasicText(
-                    when (game) {
-                        "handc" -> "Completed tourney"
-                        "ludo" -> "${s.days.size} matchday" + if (s.days.size == 1) "" else "s"
-                        else -> "${s.days.size} session" + if (s.days.size == 1) "" else "s"
-                    },
-                    style = sans(500, 16.sp, Paper),
-                )
-                Spacer(Modifier.height(28.dp))
-                ORDER.map { n -> n to s.days.sumOf { m -> if (m.order.isNotEmpty()) ludoPointsForOrder(m.order)[n] ?: 0 else m.scores[n] ?: 0 } }
-                    .sortedByDescending { it.second }
-                    .forEachIndexed { i, (n, score) ->
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Paper.copy(alpha = 0.25f)))
-                        Row(
-                            Modifier.fillMaxWidth().graphicsLayer {
-                                val t = (p * 2f - 0.6f - i * 0.15f).coerceIn(0f, 1f)
-                                alpha = t; translationY = (1f - t) * 30.dp.toPx()
-                            }.padding(vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            BasicText(n, style = sans(if (i == 0) 900 else 300, 30.sp, if (i == 0) Orange else Paper))
-                            BasicText("$score", style = sans(800, 30.sp, Paper))
-                        }
-                    }
-                BasicText("Full record", Modifier.pointerInput(s.n) { detectTapGestures { onOpen(s.n) } }.padding(vertical = 18.dp), style = sans(800, 16.sp, Orange))
-            }
-        }
-        val spineW = 72.dp
-        val pp = p.coerceIn(0f, 1f)
-        val sheetW = full - (full - spineW) * pp
-        val big = sans(900, 62.sp, OnAccent, tracking = (-2.6).sp, line = 56.sp)
-        Box(Modifier.width(sheetW).fillMaxHeight().clipToBounds().background(Orange)) {
-            Box(
-                Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(full).fillMaxHeight()
-                    .graphicsLayer { alpha = (1f - pp * 2f).coerceIn(0f, 1f) },
+    BackHandler(onBack = onBack)
+    var picked by remember(past.size) { mutableStateOf((past.size - 1).coerceAtLeast(0)) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(picked) { list.animateScrollToItem((picked - 1).coerceAtLeast(0)) }
+    val tours = LocalHandTours.current
+    Column(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding()) {
+        BasicText("${GAMES.firstOrNull { it.key == game }?.name ?: game} · PAST SEASONS".uppercase(), Modifier.padding(18.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
+        if (past.isEmpty()) BasicText("No finished seasons yet.", Modifier.padding(18.dp), style = sans(600, 15.sp, Paper))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(bottom = 100.dp)) {
+            val wide = maxWidth - 140.dp
+            androidx.compose.foundation.lazy.LazyRow(
+                state = list,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
             ) {
-                Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 18.dp, vertical = 22.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    ArrowsMark(30.dp, OnAccent)
-                    Column(horizontalAlignment = Alignment.End) {
-                        BasicText("${GAMES.firstOrNull { it.key == game }?.name ?: game}".uppercase(), style = sans(800, 11.sp, OnAccent, tracking = 1.4.sp))
-                        BasicText("PAST SEASONS", style = sans(800, 11.sp, OnAccent.copy(alpha = 0.65f), tracking = 1.4.sp))
-                    }
-                }
-                if (past.isEmpty()) {
-                    Box(Modifier.fillMaxSize().padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-                        BasicText("No finished seasons yet.", style = sans(600, 15.sp, OnAccent.copy(alpha = 0.78f)))
-                    }
-                } else {
-                    Row(
-                        Modifier.fillMaxSize()
-                            .horizontalScroll(rememberScrollState(), reverseScrolling = true)
-                            .padding(start = 18.dp, end = 18.dp, bottom = 110.dp),
-                        horizontalArrangement = Arrangement.spacedBy(34.dp, Alignment.End),
-                        verticalAlignment = Alignment.Bottom,
+                items(past.size) { i ->
+                    val s = past[i]
+                    val open = i == picked
+                    val width by androidx.compose.animation.core.animateDpAsState(if (open) wide else 48.dp, spring(dampingRatio = 0.85f, stiffness = 300f), label = "w")
+                    val names = championsOf(s)
+                    val photo = rememberDayLayers(LocalAvatars.current[names.firstOrNull()])
+                    val places = tours.firstOrNull { (id, d) -> game == "handc" && ((d["at"] as? Number)?.toLong() ?: id.toLongOrNull()) == s.days.first().at }
+                        ?.let { Tourney.placings(it.second) }
+                        ?: ORDER.filter { n -> s.days.any { n in it.scores || n in it.order } }
+                            .sortedByDescending { n -> s.days.sumOf { m -> if (m.order.isNotEmpty()) ludoPointsForOrder(m.order)[n] ?: 0 else m.scores[n] ?: 0 } }
+                    Box(
+                        Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(Orange)
+                            .pointerInput(i, open) { detectTapGestures { if (open) onOpen(s.n) else picked = i } },
                     ) {
-                        past.forEach { s ->
-                            val isHidden = shown?.n == s.n && pp > 0.001f
-                            Row(
-                                Modifier
-                                    .graphicsLayer { alpha = if (isHidden) 0f else 1f }
-                                    .pointerInput(s.n) { detectTapGestures { if (picked == null) { picked = s; shown = s } } },
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Bottom,
-                            ) {
-                                UpText("SEASON ${seasonNumber(s.n)}", big)
-                                UpText(championsOf(s).joinToString(" × ").ifBlank { "—" }, big)
+                        if (photo != null) androidx.compose.foundation.Image(
+                            photo, null, Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        )
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                            0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Black.copy(alpha = if (open) 0.95f else 0.6f))))
+                        if (open) {
+                            UpText("SEASON ${seasonNumber(s.n)}", sans(900, 40.sp, Paper, tracking = (-1.6).sp), Modifier.padding(14.dp))
+                            Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+                                BasicText(names.joinToString(" × ").ifBlank { "—" }, style = sans(900, 46.sp, Paper, tracking = (-2).sp), maxLines = 1, softWrap = false)
+                                places.drop(names.size).take(3).forEachIndexed { k, n ->
+                                    BasicText("${k + 1 + names.size}   $n", style = sans(700, 15.sp, Paper.copy(alpha = 0.8f)))
+                                }
+                                BasicText("FULL RECORD →", Modifier.padding(top = 12.dp), style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
                             }
                         }
                     }
                 }
             }
-            // Active pair keeps identical upward orientation: SEASON slides up into the spine, champion slides down off screen.
-            shown?.takeIf { pp > 0.001f }?.let { s ->
-                val seasonText = "SEASON ${seasonNumber(s.n)}"
-                val champText = championsOf(s).joinToString(" × ").ifBlank { "—" }
-                val density = LocalDensity.current
-                val capH = with(density) { (62.sp.toPx() * 0.73f).toDp() }
-                val gap = 10.dp
-                // Approximate end X matching the right-aligned pair when picked from the bottom-right
-                val restSeasonX = full - 18.dp - capH - gap - capH
-                val targetSeasonX = (spineW - capH) / 2f
-                val seasonX = restSeasonX + (targetSeasonX - restSeasonX) * pp
-                val seasonScale = 1f - 0.28f * pp
-                val restBottom = 110.dp
-                val spineUpShift = fullH * 0.26f
-                Box(
-                    Modifier.align(Alignment.BottomStart)
-                        .graphicsLayer {
-                            translationX = seasonX.toPx()
-                            translationY = (-restBottom - spineUpShift * pp).toPx()
-                            scaleX = seasonScale
-                            scaleY = seasonScale
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
-                        },
-                ) {
-                    UpText(seasonText, big)
-                }
-                Box(
-                    Modifier.align(Alignment.BottomStart)
-                        .graphicsLayer {
-                            translationX = (restSeasonX + capH + gap).toPx()
-                            translationY = (-restBottom + fullH * 0.75f * pp).toPx()
-                            alpha = (1f - pp * 1.4f).coerceIn(0f, 1f)
-                        },
-                ) {
-                    UpText(champText, big)
-                }
-            }
         }
-        BackPill({ if (picked != null) picked = null else onBack() }, Modifier.align(Alignment.BottomStart))
+        BackPill(onBack)
     }
 }
