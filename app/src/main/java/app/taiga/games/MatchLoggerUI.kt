@@ -277,7 +277,7 @@ internal fun MatchDetail(
                 m.events.forEach { ev ->
                     val targetPart = if (ev.target.isNotBlank()) " → ${ev.target}" else ""
                     val notePart = if (ev.note.isNotBlank()) " · ${ev.note}" else ""
-                    BasicText(
+                    ArrowText(
                         "• ${ev.kind.uppercase()} · ${ev.who}$targetPart$notePart",
                         style = sans(600, 11.sp, Paper.copy(alpha = 0.75f), tracking = 0.3.sp, line = 16.sp),
                     )
@@ -544,7 +544,7 @@ private fun PoolEvents(events: List<MatchEvent>) {
     if (other.isNotEmpty()) {
         Heading("OTHER")
         other.forEach { e ->
-            BasicText(
+            ArrowText(
                 "${e.kind.uppercase()} · ${e.who}" + (if (e.target.isNotBlank()) " → ${e.target}" else "") + (if (e.note.isNotBlank()) " · ${e.note}" else ""),
                 Modifier.padding(vertical = 2.dp),
                 style = sans(600, 11.sp, Paper.copy(alpha = 0.8f), tracking = 0.3.sp),
@@ -552,7 +552,7 @@ private fun PoolEvents(events: List<MatchEvent>) {
         }
     }
     Spacer(Modifier.height(8.dp))
-    BasicText(
+    ArrowText(
         if (showAll) "HIDE TIMELINE" else "SHOW TIMELINE (${events.size})",
         Modifier.pointerInput(events.size) { detectTapGestures { showAll = !showAll } }.padding(vertical = 6.dp),
         style = sans(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp),
@@ -561,7 +561,7 @@ private fun PoolEvents(events: List<MatchEvent>) {
         events.forEachIndexed { i, ev ->
             val targetPart = if (ev.target.isNotBlank()) " → ${ev.target}" else ""
             val notePart = if (ev.note.isNotBlank()) " · ${ev.note}" else ""
-            BasicText(
+            ArrowText(
                 "${i + 1}  ${ev.kind.uppercase()} · ${ev.who}$targetPart$notePart",
                 style = sans(500, 11.sp, Paper.copy(alpha = 0.65f), tracking = 0.3.sp, line = 16.sp),
             )
@@ -767,7 +767,7 @@ fun MatchLogDialog(
             when (meta.mode) {
                 ScoreMode.RANKED_4 -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Label("Tap finishing order (1st → 4th)", Orange)
+                        Label("Tap finishing order (1st to 4th)", Orange)
                         if (ranked.isNotEmpty()) {
                             BasicText(
                                 "RESET",
@@ -960,7 +960,7 @@ fun MatchLogDialog(
                         ) {
                             val tgt = if (ev.target.isNotBlank()) " → ${ev.target}" else ""
                             val nt = if (ev.note.isNotBlank()) " · ${ev.note}" else ""
-                            BasicText("• ${ev.kind} · ${ev.who}$tgt$nt", Modifier.weight(1f), style = sans(600, 12.sp, Paper.copy(alpha = 0.85f)))
+                            ArrowText("• ${ev.kind} · ${ev.who}$tgt$nt", Modifier.weight(1f), style = sans(600, 12.sp, Paper.copy(alpha = 0.85f)))
                             BasicText(
                                 "EDIT",
                                 Modifier.pointerInput(i) {

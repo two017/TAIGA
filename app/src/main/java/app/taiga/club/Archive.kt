@@ -299,7 +299,7 @@ private fun CoverDetail(start: Int, setOpen: (Int) -> Unit, onGame: (String) -> 
                 )
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
+                ArrowText(
                     "${(i + 1).toString().padStart(2, '0')} — ${COVERS.size}", Modifier.weight(1f),
                     style = sans(800, 12.sp, Black, tracking = 1.sp),
                 )

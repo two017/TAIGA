@@ -187,7 +187,7 @@ fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
                     } else if (next) {
                         BasicText("The next observation is sealed. Open it and let the model update.", style = sans(400, 11.sp, ink.copy(alpha = 0.58f), line = 16.sp))
                         Spacer(Modifier.height(9.dp))
-                        BasicText(
+                        ArrowText(
                             "DISCLOSE RECORD 0${index + 1}  →",
                             Modifier.press("signal-reveal-$index") { revealedCount = (revealedCount + 1).coerceAtMost(case.clues.size) },
                             style = geo(700, 9.sp, Orange, tracking = 0.9.sp),
@@ -262,7 +262,7 @@ fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
                             .padding(vertical = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BasicText(
+                        ArrowText(
                             if (canSubmit) "LOCK FORECAST  →" else "SELECT A THEORY TO CONTINUE",
                             style = geo(700, 10.sp, if (canSubmit) OnAccent else ink.copy(alpha = 0.45f), tracking = 1.sp),
                         )
@@ -302,7 +302,7 @@ fun SignalRoomScreen(me: String? = null, onBack: () -> Unit) {
                             style = sans(400, 10.sp, ink.copy(alpha = 0.55f), line = 14.sp),
                         )
                         Spacer(Modifier.height(15.dp))
-                        BasicText(
+                        ArrowText(
                             "NEXT CASE  →",
                             Modifier.press("signal-next") { caseIndex = (caseIndex + 1) % SIGNAL_CASES.size },
                             style = geo(700, 9.sp, Orange, tracking = 1.sp),

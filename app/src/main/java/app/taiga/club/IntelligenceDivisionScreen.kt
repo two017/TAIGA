@@ -355,7 +355,7 @@ fun IntelligenceDivisionScreen(
                             .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BasicText("REQUEST LIVE AI DEEP BRIEF (CLOUD WORKER)  →", style = geo(700, 8.sp, bg, tracking = 0.8.sp))
+                        ArrowText("REQUEST LIVE AI DEEP BRIEF (CLOUD WORKER)  →", style = geo(700, 8.sp, bg, tracking = 0.8.sp))
                     }
                     jobFeedback?.let { msg ->
                         Spacer(Modifier.height(6.dp))

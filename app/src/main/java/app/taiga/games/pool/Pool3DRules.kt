@@ -247,7 +247,7 @@ object Pool3DRules {
             val shooterGroup = if (firstPot in 1..7) Group.SOLIDS else Group.STRIPES
             val oppGroup = if (shooterGroup == Group.SOLIDS) Group.STRIPES else Group.SOLIDS
             groups = mapOf(shooter to shooterGroup, opp to oppGroup)
-            assignedNote = "$shooter → ${shooterGroup.label}"
+            assignedNote = "$shooter takes ${shooterGroup.label}"
         }
 
         val updatedMyGroup = groups[shooter] ?: Group.OPEN

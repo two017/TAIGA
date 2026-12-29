@@ -338,7 +338,7 @@ fun LiveWagerOverlay(
                             .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BasicText("OPEN LIVE $gameName WAGER POOL  →", style = geo(700, 8.5.sp, OnAccent, tracking = 0.9.sp))
+                        ArrowText("OPEN LIVE $gameName WAGER POOL  →", style = geo(700, 8.5.sp, OnAccent, tracking = 0.9.sp))
                     }
                 } else {
                     val odds = remember(currentPool) { runCatching { computeWagerOdds(currentPool) }.getOrDefault(emptyList()) }
@@ -497,7 +497,7 @@ fun LiveWagerOverlay(
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            BasicText(
+                            ArrowText(
                                 "BET ${formatTgc(Tgc(typedAmt.coerceAtLeast(0L)))} ON $effectiveTarget  →",
                                 style = geo(700, 8.5.sp, OnAccent, tracking = 0.8.sp),
                             )
@@ -599,7 +599,7 @@ fun LiveWagerOverlay(
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                BasicText("SETTLE & PAY OUT (${settleWinners.joinToString(", ")})  →", style = geo(700, 8.sp, bg, tracking = 0.7.sp))
+                                ArrowText("SETTLE & PAY OUT (${settleWinners.joinToString(", ")})  →", style = geo(700, 8.sp, bg, tracking = 0.7.sp))
                             }
                         }
                     }
@@ -621,7 +621,7 @@ fun LiveWagerOverlay(
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    BasicText("OPEN FULL TAIGA WEALTH & LEDGER  →", style = geo(700, 8.sp, ink.copy(alpha = 0.65f), tracking = 0.9.sp))
+                    ArrowText("OPEN FULL TAIGA WEALTH & LEDGER  →", style = geo(700, 8.sp, ink.copy(alpha = 0.65f), tracking = 0.9.sp))
                 }
             }
         }

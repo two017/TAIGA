@@ -757,7 +757,7 @@ fun WealthScreen(
                                             .padding(vertical = 11.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        BasicText("OPEN BETTING POOL  →", style = geo(700, 9.sp, OnAccent, tracking = 1.sp))
+                                        ArrowText("OPEN BETTING POOL  →", style = geo(700, 9.sp, OnAccent, tracking = 1.sp))
                                     }
                                 }
                             }
@@ -1012,7 +1012,7 @@ fun WealthScreen(
                                                         .padding(vertical = 11.dp),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    BasicText(
+                                                    ArrowText(
                                                         "PLACE WAGER (${formatTgc(Tgc(typedAmt.coerceAtLeast(0L)))}) ON $effectiveTarget  →",
                                                         style = geo(700, 8.5.sp, OnAccent, tracking = 0.8.sp),
                                                     )
@@ -1029,7 +1029,7 @@ fun WealthScreen(
                                                         Modifier.fillMaxWidth().padding(vertical = 2.dp),
                                                         horizontalArrangement = Arrangement.SpaceBetween,
                                                     ) {
-                                                        BasicText(
+                                                        ArrowText(
                                                             "${b.bettorId} → ${b.backedPlayerId}" + if (b.bettorId == b.backedPlayerId) " (SELF)" else "",
                                                             style = sans(600, 11.sp, ink),
                                                         )
@@ -1136,7 +1136,7 @@ fun WealthScreen(
                                                             .padding(vertical = 9.dp),
                                                         contentAlignment = Alignment.Center,
                                                     ) {
-                                                        BasicText("SETTLE & PAY OUT POOL  →", style = geo(700, 8.5.sp, bg, tracking = 0.8.sp))
+                                                        ArrowText("SETTLE & PAY OUT POOL  →", style = geo(700, 8.5.sp, bg, tracking = 0.8.sp))
                                                     }
                                                 }
                                             } else {

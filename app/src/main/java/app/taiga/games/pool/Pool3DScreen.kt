@@ -1109,7 +1109,7 @@ private fun MatchScoreStrip(
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        if (isTurn) BasicText("→", style = geo(700, 9.sp, accent))
+                        if (isTurn) ArrowText("→", style = geo(700, 9.sp, accent))
                         BasicText(
                             p,
                             style = sans(800, if (compact) 10.sp else 11.5.sp, if (eliminated) muted.copy(alpha = 0.45f) else ink, tracking = 0.1.sp),
@@ -1349,7 +1349,7 @@ private fun VerticalPowerLever(
             }
         }
         Spacer(Modifier.height(6.dp))
-        BasicText("↓ PULL", style = geo(700, 8.sp, muted, tracking = 0.8.sp))
+        ArrowText("↓ PULL", style = geo(700, 8.sp, muted, tracking = 0.8.sp))
     }
 }
 

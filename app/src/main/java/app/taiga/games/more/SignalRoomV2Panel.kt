@@ -228,7 +228,7 @@ fun SignalRoomV2Panel(me: String?) {
                         BasicText("${achReport.totalContradictions} CONTRADICTIONS", style = geo(700, 8.sp, ink, tracking = 0.6.sp))
                     }
                     Spacer(Modifier.height(6.dp))
-                    BasicText(
+                    ArrowText(
                         "Tap any cell to cycle CONSISTENT (C) → INCONSISTENT (I) → NEUTRAL (N) → N/A. Contradictions eliminate weak hypotheses.",
                         style = sans(400, 11.sp, ink.copy(alpha = 0.66f), line = 16.sp),
                     )
@@ -388,7 +388,7 @@ fun SignalRoomV2Panel(me: String?) {
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BasicText("FREEZE IMMUTABLE FORECAST  →", style = geo(700, 9.sp, OnAccent, tracking = 1.sp))
+                        ArrowText("FREEZE IMMUTABLE FORECAST  →", style = geo(700, 9.sp, OnAccent, tracking = 1.sp))
                     }
 
                     Spacer(Modifier.height(14.dp))
@@ -475,7 +475,7 @@ fun SignalRoomV2Panel(me: String?) {
                                 .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            BasicText("CONFIRM & PROMOTE SUGGESTION TO LEDGER  →", style = geo(700, 8.sp, SheetBg, tracking = 0.8.sp))
+                            ArrowText("CONFIRM & PROMOTE SUGGESTION TO LEDGER  →", style = geo(700, 8.sp, SheetBg, tracking = 0.8.sp))
                         }
                     } else {
                         BasicText(
