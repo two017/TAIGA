@@ -121,19 +121,22 @@ object Cloud {
         "frame" to e.frame,
     )
 
+    /** bloob.io and hand entries use first names; records are kept under member codes. */
+    private fun member(n: String) = when (n.trim().uppercase()) { "ARYAN" -> "ARYK"; "NIKHIL" -> "NIKK"; else -> n }
+
     fun matchFrom(id: Long, d: Map<String, Any?>): LoggedMatch {
         fun text(k: String) = d[k] as? String ?: ""
-        val scores = (d["scores"] as? Map<*, *>)?.entries?.associate {
-            it.key.toString() to ((it.value as? Number)?.toInt() ?: 0)
-        } ?: emptyMap()
-        val order = (d["order"] as? List<*>)?.map { it.toString() } ?: emptyList()
+        val scores = (d["scores"] as? Map<*, *>)?.entries?.map {
+            member(it.key.toString()) to ((it.value as? Number)?.toInt() ?: 0)
+        }?.groupBy({ it.first }, { it.second })?.mapValues { it.value.sum() } ?: emptyMap()
+        val order = (d["order"] as? List<*>)?.map { member(it.toString()) } ?: emptyList()
         val events = (d["events"] as? List<*>)?.mapNotNull { raw ->
             val m = raw as? Map<*, *> ?: return@mapNotNull null
             MatchEvent(
                 id = m["id"]?.toString() ?: "",
                 kind = m["kind"]?.toString() ?: "",
-                who = m["who"]?.toString() ?: "",
-                target = m["target"]?.toString() ?: "",
+                who = member(m["who"]?.toString() ?: ""),
+                target = member(m["target"]?.toString() ?: ""),
                 note = m["note"]?.toString() ?: "",
                 at = (m["at"] as? Number)?.toLong() ?: id,
                 frame = (m["frame"] as? Number)?.toInt() ?: 0,
@@ -147,7 +150,7 @@ object Cloud {
             whenLabel = text("whenLabel"),
             scores = scores,
             order = order,
-            winner = text("winner"),
+            winner = member(text("winner")),
             margin = text("margin"),
             notes = text("notes"),
             events = events,

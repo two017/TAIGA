@@ -351,7 +351,8 @@ fun isOrganisedContest(m: LoggedMatch): Boolean {
     if (m.game == "duel") return true
     val participants = buildSet {
         m.order.filterTo(this) { it in ORDER }
-        m.scores.entries.filter { it.key in ORDER && it.value > 0 }.forEach { add(it.key) }
+        // A score of zero still means they played; only a missing name means absent
+        m.scores.keys.filterTo(this) { it in ORDER }
     }
     if (participants.isNotEmpty()) return participants.size >= 3
     // Winner-only logs (like tourney champions) count when explicitly tagged
