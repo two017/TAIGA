@@ -192,7 +192,7 @@ object Tourney {
     fun placings(doc: Map<String, Any?>): List<String> {
         @Suppress("UNCHECKED_CAST")
         val games = parse(doc["games"] as? Map<String, Any?>)
-        val players = (doc["players"] as? List<*>)?.map { it.toString() }.orEmpty().ifEmpty { ORDER }
+        val players = (doc["players"] as? List<*>)?.map { it.toString() }?.distinct().orEmpty().ifEmpty { ORDER }
         @Suppress("UNCHECKED_CAST")
         val cfg = TCfg.parse(doc["cfg"] as? Map<String, Any?>)
         val t = table(games, players, cfg).map { it.name }
@@ -205,18 +205,25 @@ object Tourney {
     fun finished(games: List<TGame>, players: List<String>, cfg: TCfg): Boolean =
         champion(games, players, cfg) != null && (cfg.po != "final" || players.size < 4 || tieWinner(games, "T", cfg) != null)
 
+    val BOT_NAMES = setOf("BOT 1", "BOT 2")
+
+    fun isBot(name: String): Boolean = name in BOT_NAMES
+
     /**
-     * Returns the champion of a finished tournament document that satisfies the majority rule (>= 3 members).
-     * Prefers the explicitly saved `champion` field and falls back to computing it from `games` and `cfg`.
+     * Returns the champion of a finished tournament document that satisfies the majority rule (>= 3 human members).
+     * Prefers the explicitly saved `champion` field (if human) and falls back to computing it from `games` and `cfg`.
+     * Bots (`BOT 1`, `BOT 2`) are excluded from the majority count and never returned as group champion.
      */
     fun completedChampion(doc: Map<String, Any?>): String? {
         if (doc["status"] != "done") return null
-        val players = (doc["players"] as? List<*>)?.map { it.toString() }?.filter { it in ORDER }.orEmpty().ifEmpty { ORDER }
-        if (players.size < 3) return null
+        val raw = (doc["players"] as? List<*>)?.map { it.toString() }.orEmpty()
+        val humanPlayers = raw.filter { it in ORDER }.let { if (it.isEmpty() && raw.isEmpty()) ORDER else it }
+        if (humanPlayers.size < 3) return null
         val saved = doc["champion"] as? String
-        if (saved != null && saved in ORDER) return saved
+        if (!saved.isNullOrBlank()) return saved.takeIf { it in ORDER }
+        val allPlayers = if (raw.any { isBot(it) }) raw.filter { it in ORDER || isBot(it) }.distinct() else humanPlayers
         val games = parse(doc["games"] as? Map<String, Any?>)
         val cfg = TCfg.parse(doc["cfg"] as? Map<String, Any?>)
-        return champion(games, players, cfg)?.takeIf { it in ORDER }
+        return champion(games, allPlayers, cfg)?.takeIf { it in ORDER }
     }
 }

@@ -202,6 +202,17 @@ object Cloud {
         return { r.remove() }
     }
 
+    /** One-shot read of a `handlive/{id}` room doc so completed matches can recover ball-by-ball logs. */
+    fun loadRoom(id: String, onDone: (Map<String, Any?>?) -> Unit) {
+        if (id.isBlank()) {
+            onDone(null)
+            return
+        }
+        room(id).get()
+            .addOnSuccessListener { snap -> onDone(snap.data) }
+            .addOnFailureListener { onDone(null) }
+    }
+
     fun createRoom(id: String, data: Map<String, Any>) {
         room(id).set(data)
     }

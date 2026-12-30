@@ -263,7 +263,7 @@ fun GameBody(
             "cricket" -> CricketView(matches)
             "pfl" -> PflView()
             "handc" -> {
-                HandView(); HandStats(matches)
+                HandView(); HandStats(matches, LocalHandTours.current)
                 PastSeasonsEntry(handTourSeasons(LocalHandTours.current), onOpenPast)
             }
             "dots" -> DotsBoxesView(LocalDotsBoxes.current)

@@ -413,50 +413,159 @@ private fun ThrowGrid(ink: Color, sixInk: Color, modifier: Modifier, enabled: Bo
 
 // ---- Stats ---------------------------------------------------------------------------------------
 
-/** What the live games say about each of us. */
 @Composable
-fun HandStats(matches: List<LoggedMatch>) {
-    val live = remember(matches) { matches.filter { it.game == "handc" && it.source == "live" } }
-    Sec(Orange) {
-        Head("Live", "stats", Black)
-        Spacer(Modifier.height(10.dp))
-        if (live.isEmpty()) {
-            Para("Nothing played live yet. Press PLAY LIVE at the top of this page.", Black)
-            return@Sec
-        }
-        Para("${live.size} match" + (if (live.size == 1) "" else "es") + " played face to face.", Black)
-        Spacer(Modifier.height(14.dp))
-        val head = listOf("", "W", "RUNS", "OUT", "WKT", "BEST", "SIX")
-        Row(Modifier.fillMaxWidth()) {
-            head.forEachIndexed { i, t ->
-                BasicText(t, Modifier.weight(if (i == 0) 1.5f else 1f), style = sans(800, 9.sp, Black.copy(alpha = 0.65f), tracking = 0.8.sp))
+private fun HandStatGrid(head: List<String>, rows: List<List<String>>) {
+    (listOf(head) + rows).forEachIndexed { r, cells ->
+        Row(Modifier.fillMaxWidth().padding(vertical = if (r == 0) 4.dp else 9.dp)) {
+            cells.forEachIndexed { i, t ->
+                BasicText(
+                    t,
+                    Modifier.weight(if (i == 0) 1.5f else 1f),
+                    style = sans(if (i == 0) 900 else 700, if (r == 0) 9.sp else 14.sp, Black),
+                )
             }
         }
-        ORDER.forEach { n ->
-            val played = live.filter { n in it.scores.keys }
-            val balls = live.flatMap { it.events }.filter { it.kind == "ball" }
-            val bat = balls.filter { it.who == n }
-            val runs = played.sumOf { it.scores[n] ?: 0 }
-            val outs = bat.count { e -> e.note.substringBefore(',') == e.note.substringAfter(',') }
-            val wickets = balls.count { it.target == n && it.note.substringBefore(',') == it.note.substringAfter(',') }
-            val sixes = bat.count { e -> e.note.substringBefore(',') == "6" && e.note.substringAfter(',') != "6" }
-            val best = played.maxOfOrNull { it.scores[n] ?: 0 } ?: 0
-            val wins = played.count { n in winnersOf(it) }
-            Spacer(Modifier.fillMaxWidth().height(1.dp).background(Black.copy(alpha = 0.3f)))
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(n, Modifier.weight(1.5f), style = sans(900, 16.sp, Black, tracking = (-0.4).sp))
-                listOf("$wins/${played.size}", "$runs", "$outs", "$wickets", "$best", "$sixes").forEach {
-                    BasicText(it, Modifier.weight(1f), style = sans(700, 15.sp, Black))
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(Black.copy(alpha = 0.3f)))
+    }
+}
+
+@Composable
+private fun HandBattingBowlingTables(players: List<String>, logged: List<LoggedMatch>) {
+    fun same(e: MatchEvent) = e.note.substringBefore(',') == e.note.substringAfter(',')
+    fun two(x: Double) = "%.1f".format(x)
+    // Each match's first innings, as (batter, bowler) sets
+    val firsts = logged.map { m ->
+        val opening = m.events.filter { it.kind == "ball" && it.frame / 100 == 1 }
+        Triple(m, opening.map { it.who }.toSet(), opening.map { it.target }.toSet())
+    }
+    val balls = logged.flatMap { it.events }.filter { it.kind == "ball" }
+
+    Spacer(Modifier.height(18.dp))
+    HandStatGrid(listOf("BATTING", "RUNS", "BALLS", "AVG", "SR", "1ST", "WON"), players.map { n ->
+        val faced = balls.filter { it.who == n }
+        val runs = faced.filterNot(::same).sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
+        val outs = faced.count(::same)
+        val opened = firsts.filter { n in it.second }
+        listOf(
+            n, "$runs", "${faced.size}",
+            if (outs == 0) "–" else two(runs.toDouble() / outs),
+            if (faced.isEmpty()) "–" else two(runs * 100.0 / faced.size),
+            "${opened.size}", "${opened.count { n in winnersOf(it.first) }}",
+        )
+    })
+    Spacer(Modifier.height(18.dp))
+    HandStatGrid(listOf("BOWLING", "BALLS", "RUNS", "WKT", "ECON", "1ST", "WON"), players.map { n ->
+        val bowled = balls.filter { it.target == n }
+        val runs = bowled.filterNot(::same).sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
+        val opened = firsts.filter { n in it.third }
+        listOf(
+            n, "${bowled.size}", "$runs", "${bowled.count(::same)}",
+            if (bowled.isEmpty()) "–" else two(runs * 6.0 / bowled.size),
+            "${opened.size}", "${opened.count { n in winnersOf(it.first) }}",
+        )
+    })
+    Spacer(Modifier.height(8.dp))
+    Para("1ST counts matches where they batted or bowled first, WON how many of those they won.", Black)
+}
+
+/**
+ * Recovers ball-by-ball `LoggedMatch` records straight from `handlive/{roomId}` whenever a
+ * finished tournament room is missing from `matches` or lacks `events`.
+ */
+@Composable
+private fun rememberRecoveredHandMatches(roomIds: Set<String>, existing: List<LoggedMatch>): List<LoggedMatch> {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val existingById = remember(existing) { existing.associateBy { it.id.toString() } }
+    val missing = remember(roomIds, existingById) {
+        roomIds.filter { id ->
+            val cur = existingById[id]
+            id.isNotBlank() && (cur == null || cur.events.none { it.kind == "ball" })
+        }.sorted()
+    }
+    var recovered by remember(roomIds) { mutableStateOf<Map<String, LoggedMatch>>(emptyMap()) }
+    LaunchedEffect(missing) {
+        if (missing.isEmpty() || !Cloud.available(ctx)) return@LaunchedEffect
+        missing.forEach { rid ->
+            if (rid in recovered) return@forEach
+            Cloud.loadRoom(rid) { doc ->
+                if (doc != null && doc.rStr("status") == "done") {
+                    val m = runCatching { Rooms.asMatch(rid, doc, doc.rStr("host")) }.getOrNull()
+                    if (m != null && m.events.any { it.kind == "ball" }) {
+                        recovered = recovered + (rid to m)
+                    }
                 }
             }
         }
-        val rate = ORDER.mapNotNull { n ->
-            val b = live.flatMap { it.events }.filter { it.kind == "ball" && it.who == n }
-            if (b.size < 6) null else n to (live.sumOf { it.scores[n] ?: 0 }.toFloat() / b.size)
-        }.maxByOrNull { it.second }
-        if (rate != null) {
-            Spacer(Modifier.height(8.dp))
-            Para("Best scoring rate: ${rate.first}, ${"%.1f".format(rate.second)} runs a ball.", Black)
+    }
+    return remember(existing, recovered) {
+        val merged = linkedMapOf<String, LoggedMatch>()
+        existing.forEach { merged[it.id.toString()] = it }
+        recovered.forEach { (rid, m) ->
+            val cur = merged[rid]
+            if (cur == null || cur.events.none { it.kind == "ball" }) merged[rid] = m
+        }
+        merged.values.toList()
+    }
+}
+
+/** What the live games and completed tournaments say about each of us. */
+@Suppress("UNCHECKED_CAST")
+@Composable
+fun HandStats(matches: List<LoggedMatch>, handTours: List<Pair<String, Map<String, Any?>>> = emptyList()) {
+    val loggedLive = remember(matches) {
+        matches.filter { it.game == "handc" && (it.source == "live" || it.events.any { e -> e.kind == "ball" }) }
+    }
+    val tourGames = remember(handTours) {
+        handTours.flatMap { (_, doc) -> Tourney.parse(doc["games"] as? Map<String, Any?>).filter { it.done } }
+    }
+    val tourRoomIds = remember(tourGames) { tourGames.map { it.room }.filter { it.isNotBlank() }.toSet() }
+    val live = rememberRecoveredHandMatches(tourRoomIds, loggedLive)
+    Sec(Orange) {
+        Head("Live", "stats", Black)
+        Spacer(Modifier.height(10.dp))
+        if (live.isEmpty() && tourGames.isEmpty()) {
+            Para("Nothing played live yet. Play live in TAIGA Games — results and ball-by-ball stats sync here automatically.", Black)
+            return@Sec
+        }
+        if (live.isNotEmpty()) {
+            Para("${live.size} match" + (if (live.size == 1) "" else "es") + " played face to face.", Black)
+            Spacer(Modifier.height(14.dp))
+            val balls = live.flatMap { it.events }.filter { it.kind == "ball" }
+            HandStatGrid(listOf("", "W", "RUNS", "OUT", "WKT", "BEST", "SIX"), ORDER.map { n ->
+                val played = live.filter { n in it.scores.keys }
+                val bat = balls.filter { it.who == n }
+                val runs = bat.filterNot { e -> e.note.substringBefore(',') == e.note.substringAfter(',') }
+                    .sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
+                    .let { if (balls.any { e -> e.who == n }) it else played.sumOf { it.scores[n] ?: 0 } }
+                val outs = bat.count { e -> e.note.substringBefore(',') == e.note.substringAfter(',') }
+                val wickets = balls.count { it.target == n && it.note.substringBefore(',') == it.note.substringAfter(',') }
+                val best = played.maxOfOrNull { it.scores[n] ?: 0 } ?: 0
+                val sixes = bat.count { e -> e.note.substringBefore(',') == "6" && e.note.substringAfter(',') != "6" }
+                val wins = played.count { n in winnersOf(it) }
+                listOf(n, "$wins/${played.size}", "$runs", "$outs", "$wickets", "$best", "$sixes")
+            })
+            val rate = ORDER.mapNotNull { n ->
+                val b = balls.filter { it.who == n }
+                if (b.size < 6) null else {
+                    val r = b.filterNot { e -> e.note.substringBefore(',') == e.note.substringAfter(',') }
+                        .sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
+                    n to (r.toFloat() / b.size)
+                }
+            }.maxByOrNull { it.second }
+            if (rate != null) {
+                Spacer(Modifier.height(8.dp))
+                Para("Best scoring rate: ${rate.first}, ${"%.1f".format(rate.second)} runs a ball.", Black)
+            }
+        }
+        if (tourGames.isNotEmpty()) {
+            Spacer(Modifier.height(18.dp))
+            HandStatGrid(
+                listOf("LEAGUE", "P", "W", "L", "T", "PTS", "DIFF"),
+                Tourney.table(tourGames, ORDER).map { listOf(it.name, "${it.played}", "${it.won}", "${it.lost}", "${it.tied}", "${it.pts}", "${it.diff}") },
+            )
+        }
+        if (live.any { m -> m.events.any { it.kind == "ball" } }) {
+            HandBattingBowlingTables(ORDER, live.filter { m -> m.events.any { it.kind == "ball" } })
         }
     }
 }
@@ -540,13 +649,20 @@ internal object Rooms {
 
     fun innings(m: Map<String, Any?>, p: String) = Innings(m.rInt("${p}_team"), m.rInt("${p}_runs"), m.rInt("${p}_wkts"), m.rInt("${p}_balls"))
 
-    fun balls(m: Map<String, Any?>): List<HandBall> = m.rStr("log").split(';').filter { it.isNotBlank() }.map { e ->
+    fun balls(m: Map<String, Any?>): List<HandBall> = m.rStr("log").split(';').filter { it.isNotBlank() }.mapNotNull { e ->
         val f = e.split('|')
-        HandBall(f[0].toInt(), f[1].toInt(), f[2], f[3], f[4].toInt(), f[5].toInt())
+        if (f.size < 6) return@mapNotNull null
+        val inn = f[0].toIntOrNull() ?: return@mapNotNull null
+        val no = f[1].toIntOrNull() ?: return@mapNotNull null
+        val bat = f[4].toIntOrNull() ?: return@mapNotNull null
+        val bowl = f[5].toIntOrNull() ?: return@mapNotNull null
+        HandBall(inn, no, f[2], f[3], bat, bowl)
     }
 
-    fun asMatch(id: String, m: Map<String, Any?>, by: String) =
-        makeMatch(id.toLong(), m.rTeams(), balls(m), innings(m, "f"), innings(m, "s"), by)
+    fun asMatch(id: String, m: Map<String, Any?>, by: String): LoggedMatch {
+        val mid = id.toLongOrNull() ?: (m["at"] as? Number)?.toLong() ?: 0L
+        return makeMatch(mid, m.rTeams(), balls(m), innings(m, "f"), innings(m, "s"), by)
+    }
 }
 
 /** The first screen: one phone or online, and the online rooms that are still open. */
@@ -1005,25 +1121,13 @@ private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick:
 @Composable
 fun TourStats(doc: Map<String, Any?>, matches: List<LoggedMatch>) {
     val games = Tourney.parse(doc["games"] as? Map<String, Any?>).filter { it.done }
-    val players = ORDER.filter { n -> games.any { it.a == n || it.b == n } }
+    val activeBots = games.flatMap { listOf(it.a, it.b) }.filter { Tourney.isBot(it) }.distinct().sorted()
+    val players = ORDER.filter { n -> games.any { it.a == n || it.b == n } } + activeBots
     val cfg = TCfg.parse(doc["cfg"] as? Map<String, Any?>)
-    val rooms = games.map { it.room }.toSet()
-    // A live match is filed under its room id, which ties its balls to this tournament
-    val logged = matches.filter { it.game == "handc" && it.id.toString() in rooms }
-    fun same(e: MatchEvent) = e.note.substringBefore(',') == e.note.substringAfter(',')
-    fun two(x: Double) = "%.1f".format(x)
-
-    @Composable
-    fun grid(head: List<String>, rows: List<List<String>>) {
-        (listOf(head) + rows).forEachIndexed { r, cells ->
-            Row(Modifier.fillMaxWidth().padding(vertical = if (r == 0) 4.dp else 9.dp)) {
-                cells.forEachIndexed { i, t ->
-                    BasicText(t, Modifier.weight(if (i == 0) 1.5f else 1f), style = sans(if (i == 0) 900 else 700, if (r == 0) 9.sp else 14.sp, Black))
-                }
-            }
-            Spacer(Modifier.fillMaxWidth().height(1.dp).background(Black.copy(alpha = 0.3f)))
-        }
-    }
+    val rooms = remember(games) { games.map { it.room }.filter { it.isNotBlank() }.toSet() }
+    // A live match is filed under its room id; recover directly from handlive/{roomId} if matches/{id} is missing or lacks ball events
+    val existing = remember(matches, rooms) { matches.filter { it.game == "handc" && it.id.toString() in rooms } }
+    val logged = rememberRecoveredHandMatches(rooms, existing).filter { it.events.any { e -> e.kind == "ball" } }
 
     Sec(Orange) {
         Head("Final", "standings", Black)
@@ -1058,45 +1162,24 @@ fun TourStats(doc: Map<String, Any?>, matches: List<LoggedMatch>) {
         Head("Match by", "match", Black)
         Spacer(Modifier.height(14.dp))
         games.forEach { g ->
-            val stage = mapOf(Tourney.STAGE_LEAGUE to "League", "F" to "Final", "T" to "Third place", "S1" to "Semi-final 1", "S2" to "Semi-final 2", "Q1" to "Qualifier 1", "E" to "Eliminator", "Q2" to "Qualifier 2")[g.stage] ?: g.stage
+            val stage = stageNames[g.stage] ?: g.stage
             Para("$stage: ${g.a} ${g.ra}, ${g.b} ${g.rb}. " + if (g.w == "tie") "Tied." else "${g.w} won.", Black)
         }
         Spacer(Modifier.height(18.dp))
-        grid(listOf("LEAGUE", "P", "W", "L", "T", "PTS", "DIFF"),
-            Tourney.table(games, players, cfg).map { listOf(it.name, "${it.played}", "${it.won}", "${it.lost}", "${it.tied}", "${it.pts}", "${it.diff}") })
+        HandStatGrid(
+            listOf("LEAGUE", "P", "W", "L", "T", "PTS", "DIFF"),
+            Tourney.table(games, players, cfg).map { listOf(it.name, "${it.played}", "${it.won}", "${it.lost}", "${it.tied}", "${it.pts}", "${it.diff}") },
+        )
 
         if (logged.isEmpty()) {
+            Spacer(Modifier.height(12.dp))
             Para("No ball-by-ball record was saved for these matches.", Black)
             return@Sec
         }
-        // Each match's first innings, as (batter, bowler) sets
-        val firsts = logged.map { m ->
-            val opening = m.events.filter { it.kind == "ball" && it.frame / 100 == 1 }
-            Triple(m, opening.map { it.who }.toSet(), opening.map { it.target }.toSet())
+        if (logged.size < games.size) {
+            Spacer(Modifier.height(8.dp))
+            Para("Ball-by-ball figures cover ${logged.size} of ${games.size} matches.", Black)
         }
-        val balls = logged.flatMap { it.events }.filter { it.kind == "ball" }
-        if (logged.size < games.size) Para("Ball-by-ball figures cover ${logged.size} of ${games.size} matches.", Black)
-
-        Spacer(Modifier.height(18.dp))
-        grid(listOf("BATTING", "RUNS", "BALLS", "AVG", "SR", "1ST", "WON"), players.map { n ->
-            val faced = balls.filter { it.who == n }
-            val runs = faced.filterNot(::same).sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
-            val outs = faced.count(::same)
-            val opened = firsts.filter { n in it.second }
-            listOf(n, "$runs", "${faced.size}", if (outs == 0) "–" else two(runs.toDouble() / outs),
-                if (faced.isEmpty()) "–" else two(runs * 100.0 / faced.size),
-                "${opened.size}", "${opened.count { n in winnersOf(it.first) }}")
-        })
-        Spacer(Modifier.height(18.dp))
-        grid(listOf("BOWLING", "BALLS", "RUNS", "WKT", "ECON", "1ST", "WON"), players.map { n ->
-            val bowled = balls.filter { it.target == n }
-            val runs = bowled.filterNot(::same).sumOf { it.note.substringBefore(',').toIntOrNull() ?: 0 }
-            val opened = firsts.filter { n in it.third }
-            listOf(n, "${bowled.size}", "$runs", "${bowled.count(::same)}",
-                if (bowled.isEmpty()) "–" else two(runs * 6.0 / bowled.size),
-                "${opened.size}", "${opened.count { n in winnersOf(it.first) }}")
-        })
-        Spacer(Modifier.height(8.dp))
-        Para("1ST counts matches where they batted or bowled first, WON how many of those they won.", Black)
+        HandBattingBowlingTables(players, logged)
     }
 }
