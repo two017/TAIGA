@@ -171,11 +171,10 @@ fun LiveWagerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (currentPool != null) Orange else Color(0xFF4CD964)),
+                HudPulseDot(
+                    color = if (currentPool != null) Orange else Color(0xFF4CD964),
+                    dotSize = 6.5.dp,
+                    active = true,
                 )
                 BasicText(
                     if (currentPool != null && currentPool.totalPool.value > 0L) {

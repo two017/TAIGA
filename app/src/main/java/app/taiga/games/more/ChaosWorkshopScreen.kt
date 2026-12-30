@@ -1,6 +1,15 @@
 package app.taiga
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -322,6 +331,7 @@ private fun colorForBody(b: Body): Color {
 fun ChaosWorkshopScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
 
+    val scope = rememberCoroutineScope()
     var preset by remember { mutableStateOf(ChaosPreset.DOMINO) }
     var world by remember { mutableStateOf(PhysicsWorld.create(buildChaosScenario(ChaosPreset.DOMINO))) }
     var running by remember { mutableStateOf(true) }
@@ -334,12 +344,28 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragNow by remember { mutableStateOf<Offset?>(null) }
 
+    val trails = remember { HashMap<Int, ArrayDeque<Vec2>>() }
+    val shockAnim = remember { Animatable(1f) }
+    val scanAnim = remember { Animatable(1f) }
+    val recoilAnim = remember { Animatable(0f) }
+    var hashVersion by remember { mutableIntStateOf(0) }
+
+    fun fireScanline() {
+        hashVersion++
+        scope.launch {
+            scanAnim.snapTo(0f)
+            scanAnim.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+        }
+    }
+
     fun loadPreset(next: ChaosPreset) {
         preset = next
+        trails.clear()
         world = PhysicsWorld.create(buildChaosScenario(next))
         checkpoint = null
         running = true
         statusBanner = "Loaded ${next.label} · 240Hz deterministic physics"
+        fireScanline()
     }
 
     fun stepWorld(steps: Int) {
@@ -356,6 +382,15 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                 }
             }
         }
+        val aliveIds = HashSet<Int>(cur.bodies.size)
+        for (b in cur.bodies) {
+            if (b.isStatic) continue
+            aliveIds.add(b.id)
+            val q = trails.getOrPut(b.id) { ArrayDeque() }
+            if (q.size >= 11) q.removeFirst()
+            q.addLast(b.position)
+        }
+        trails.keys.retainAll(aliveIds)
         world = cur
     }
 
@@ -368,7 +403,6 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
         val vel = if (distPx < 14.0) {
             Vec2.ZERO
         } else {
-            // Slingshot pulls back -> launches opposite; convert screen Y-down to world Y-up
             val vx = (dx / vp.scale) * 3.8
             val vy = (-dy / vp.scale) * 3.8
             Vec2(vx, vy)
@@ -455,6 +489,14 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
             world = it
             running = true
             statusBanner = "Shockwave impulse applied across dynamic bodies."
+            scope.launch {
+                shockAnim.snapTo(0f)
+                shockAnim.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+            }
+            scope.launch {
+                recoilAnim.snapTo(7f)
+                recoilAnim.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+            }
         }
     }
 
@@ -487,8 +529,20 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    BasicText("TAIGA  /  PHYSICS ENGINE", style = geo(700, 8.5.sp, Orange, tracking = 1.4.sp))
-                    BasicText("CHAOS WORKSHOP", style = sans(900, 22.sp, Paper, tracking = (-0.8).sp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        HudPulseDot(
+                            color = if (running) Orange else Paper.copy(alpha = 0.35f),
+                            dotSize = 6.dp,
+                            active = running,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        BasicText("TAIGA  /  PHYSICS ENGINE", style = geo(700, 8.5.sp, Orange, tracking = 1.4.sp))
+                    }
+                    CipherHudText(
+                        text = "CHAOS WORKSHOP",
+                        style = sans(900, 22.sp, Paper, tracking = (-0.8).sp),
+                        scrambleKey = preset.name,
+                    )
                 }
                 BasicText(
                     "CLOSE ✕",
@@ -507,17 +561,19 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ChaosPreset.entries.forEach { p ->
                     val active = preset == p
+                    val pillBg = rememberErebusColor(if (active) Orange else Paper.copy(alpha = 0.06f), "cw-p-bg-${p.name}")
+                    val pillInk = rememberErebusColor(if (active) OnAccent else Paper, "cw-p-ink-${p.name}")
                     Box(
                         Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (active) Orange else Paper.copy(alpha = 0.06f))
+                            .background(pillBg)
                             .border(1.dp, if (active) Orange else hair, RoundedCornerShape(6.dp))
                             .press("cw-preset-${p.name}") { loadPreset(p) }
                             .padding(vertical = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BasicText(p.label, style = geo(700, 8.sp, if (active) OnAccent else Paper, tracking = 0.7.sp))
+                        BasicText(p.label, style = geo(700, 8.sp, pillInk, tracking = 0.7.sp))
                     }
                 }
             }
@@ -539,19 +595,30 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                     "E:${String.format(Locale.US, "%.0fJ", totalEnergy)}",
                     style = geo(700, 8.sp, Paper.copy(alpha = 0.8f), tracking = 0.4.sp),
                 )
-                BasicText("#$shortHash", style = geo(700, 8.sp, Paper.copy(alpha = 0.55f), tracking = 0.5.sp))
+                CipherHudText(
+                    text = "#$shortHash",
+                    style = geo(700, 8.sp, Paper.copy(alpha = 0.65f), tracking = 0.5.sp),
+                    scrambleKey = hashVersion,
+                )
             }
         }
 
-        // Interactive Physics Canvas
+        // Interactive Physics Canvas with Tactical Reticle Frame & Kinetic FX
         Box(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .padding(horizontal = 10.dp)
+                .graphicsLayer { translationY = recoilAnim.value }
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF0B0C0E))
                 .border(1.dp, if (world.status is WorldStatus.Failed) Orange else hair, RoundedCornerShape(12.dp))
+                .tacticalFrame(
+                    bracketColor = Orange.copy(alpha = 0.65f),
+                    sheenColor = Color.Transparent,
+                    showSheen = false,
+                    bracketSize = 11.dp,
+                )
                 .onSizeChanged { canvasSize = it }
                 .pointerInput(tool) {
                     awaitEachGesture {
@@ -590,6 +657,57 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                     drawLine(gridColor, left, right, strokeWidth = 1f)
                 }
 
+                // Speed-heated kinetic velocity trails
+                world.bodies.forEach { b ->
+                    if (b.isStatic) return@forEach
+                    val pts = trails[b.id] ?: return@forEach
+                    if (pts.size < 2) return@forEach
+                    val speed = hypot(b.velocity.x, b.velocity.y).toFloat()
+                    if (speed < 0.35f) return@forEach
+                    val heat = (speed / 12f).coerceIn(0f, 1f)
+                    val baseColor = if (heat > 0.35f) Orange else colorForBody(b)
+                    val maxW = when (val sh = b.shape) {
+                        is Shape.Circle -> (sh.radius.toFloat() * vp.scale * 0.55f).coerceIn(2f, 12f)
+                        is Shape.Box -> (min(sh.hx, sh.hy).toFloat() * vp.scale * 0.6f).coerceIn(2f, 10f)
+                    }
+                    for (i in 1 until pts.size) {
+                        val t = i.toFloat() / pts.size.toFloat()
+                        val alpha = (t * t * (0.16f + 0.52f * heat)).coerceIn(0f, 0.72f)
+                        drawLine(
+                            color = baseColor.copy(alpha = alpha),
+                            start = vp.toScreen(pts[i - 1]),
+                            end = vp.toScreen(pts[i]),
+                            strokeWidth = (maxW * t).coerceAtLeast(1.2f),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+
+                // Expanding dual shockwave radar ring
+                val shockP = shockAnim.value
+                if (shockP < 0.99f) {
+                    val epicentre = vp.toScreen(Vec2(0.0, ARENA_HEIGHT * 0.42))
+                    val maxR = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.75f
+                    val fade = (1f - shockP).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = Orange.copy(alpha = fade * 0.75f),
+                        radius = maxR * shockP,
+                        center = epicentre,
+                        style = Stroke(width = (5f * fade).coerceAtLeast(1.5f)),
+                    )
+                    if (shockP > 0.12f) {
+                        drawCircle(
+                            color = Paper.copy(alpha = fade * 0.35f),
+                            radius = maxR * (shockP - 0.12f),
+                            center = epicentre,
+                            style = Stroke(
+                                width = 1.5f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)),
+                            ),
+                        )
+                    }
+                }
+
                 // Draw every physics body (static + dynamic)
                 world.bodies.forEach { b ->
                     val center = vp.toScreen(b.position)
@@ -602,7 +720,6 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                             val rPx = shape.radius.toFloat() * vp.scale
                             drawCircle(color = fill, radius = rPx, center = center)
                             drawCircle(color = strokeColor, radius = rPx, center = center, style = Stroke(width = 2f))
-                            // Orientation spoke so spin is clearly visible
                             val spokeEnd = Offset(
                                 x = center.x + (b.rotation.c.toFloat() * rPx * 0.85f),
                                 y = center.y - (b.rotation.s.toFloat() * rPx * 0.85f),
@@ -627,30 +744,78 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                     }
                 }
 
-                // Slingshot aim preview overlay
+                // Avionics reticle slingshot aim overlay
                 val s0 = dragStart
                 val s1 = dragNow
                 if (s0 != null && s1 != null) {
                     val launchTip = Offset(s0.x + (s0.x - s1.x), s0.y + (s0.y - s1.y))
+                    val ringR = 0.42f * vp.scale
                     drawCircle(
-                        color = Orange.copy(alpha = 0.30f),
-                        radius = 0.36f * vp.scale,
+                        color = Orange.copy(alpha = 0.16f),
+                        radius = ringR,
                         center = s0,
                     )
+                    drawCircle(
+                        color = Orange.copy(alpha = 0.85f),
+                        radius = ringR,
+                        center = s0,
+                        style = Stroke(
+                            width = 1.8f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f)),
+                        ),
+                    )
+                    val tick = 9f
+                    drawLine(Paper.copy(alpha = 0.7f), Offset(s0.x - ringR - tick, s0.y), Offset(s0.x - ringR + 3f, s0.y), 1.6f)
+                    drawLine(Paper.copy(alpha = 0.7f), Offset(s0.x + ringR - 3f, s0.y), Offset(s0.x + ringR + tick, s0.y), 1.6f)
+                    drawLine(Paper.copy(alpha = 0.7f), Offset(s0.x, s0.y - ringR - tick), Offset(s0.x, s0.y - ringR + 3f), 1.6f)
+                    drawLine(Paper.copy(alpha = 0.7f), Offset(s0.x, s0.y + ringR - 3f), Offset(s0.x, s0.y + ringR + tick), 1.6f)
+
                     drawLine(
                         color = Paper.copy(alpha = 0.35f),
                         start = s0,
                         end = s1,
-                        strokeWidth = 2f,
+                        strokeWidth = 1.8f,
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)),
+                    )
+                    drawLine(
+                        color = Orange.copy(alpha = 0.30f),
+                        start = s0,
+                        end = launchTip,
+                        strokeWidth = 9f,
+                        cap = StrokeCap.Round,
                     )
                     drawLine(
                         color = Orange,
                         start = s0,
                         end = launchTip,
-                        strokeWidth = 4f,
+                        strokeWidth = 3f,
+                        cap = StrokeCap.Round,
                     )
-                    drawCircle(color = Orange, radius = 6f, center = launchTip)
+                    drawCircle(color = Orange, radius = 5f, center = launchTip)
+                    drawCircle(color = Paper.copy(alpha = 0.7f), radius = 11f, center = launchTip, style = Stroke(width = 1.4f))
+                }
+
+                // Snapshot / Rewind / Preset calibration scanline sweep
+                val scanP = scanAnim.value
+                if (scanP < 0.99f) {
+                    val scanY = size.height * scanP
+                    val bandH = size.height * 0.16f
+                    val topY = (scanY - bandH).coerceAtLeast(0f)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Orange.copy(alpha = 0.24f * (1f - scanP * 0.5f))),
+                            startY = topY,
+                            endY = scanY,
+                        ),
+                        topLeft = Offset(0f, topY),
+                        size = Size(size.width, (scanY - topY).coerceAtLeast(1f)),
+                    )
+                    drawLine(
+                        color = Orange.copy(alpha = 0.9f * (1f - scanP * 0.4f)),
+                        start = Offset(0f, scanY),
+                        end = Offset(size.width, scanY),
+                        strokeWidth = 2.5f,
+                    )
                 }
             }
 
@@ -675,17 +840,19 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ChaosTool.entries.forEach { t ->
                     val active = tool == t
+                    val tBg = rememberErebusColor(if (active) Paper else Paper.copy(alpha = 0.07f), "cw-t-bg-${t.name}")
+                    val tInk = rememberErebusColor(if (active) Black else Paper, "cw-t-ink-${t.name}")
                     Box(
                         Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (active) Paper else Paper.copy(alpha = 0.07f))
+                            .background(tBg)
                             .border(1.dp, if (active) Paper else hair, RoundedCornerShape(6.dp))
                             .press("cw-tool-${t.name}") { tool = t }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BasicText("+ ${t.label}", style = geo(700, 8.sp, if (active) Black else Paper, tracking = 0.6.sp))
+                        BasicText("+ ${t.label}", style = geo(700, 8.sp, tInk, tracking = 0.6.sp))
                     }
                 }
             }
@@ -772,6 +939,7 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                                 val snap = world.snapshot()
                                 checkpoint = snap
                                 statusBanner = "Checkpoint saved at T:${snap.tick} (#${snap.stateHash.take(8)})"
+                                fireScanline()
                             }
                         }
                         .padding(vertical = 9.dp),
@@ -788,8 +956,10 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
                         .press("cw-restore") {
                             val snap = checkpoint
                             if (snap != null) {
+                                trails.clear()
                                 world = snap.restore()
                                 statusBanner = "Restored exact tick T:${snap.tick} (#${snap.stateHash.take(8)})"
+                                fireScanline()
                             } else {
                                 loadPreset(preset)
                             }
