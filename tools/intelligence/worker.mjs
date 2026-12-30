@@ -84,9 +84,12 @@ async function main() {
     console.log('Missing FIREBASE_SERVICE_ACCOUNT or AI key; exiting.');
     return;
   }
-  const { default: admin } = await import('firebase-admin');
-  admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
-  const db = admin.firestore();
+  const { initializeApp, cert, getApps } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  if (!getApps().length) {
+    initializeApp({ credential: cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+  }
+  const db = getFirestore();
 
   const jobsSnap = await db.collection('intelligenceJobs')
     .where('status', '==', 'PENDING')

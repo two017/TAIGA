@@ -258,9 +258,12 @@ async function main() {
     console.log('No FIREBASE_SERVICE_ACCOUNT configured; exiting.');
     return;
   }
-  const { default: admin } = await import('firebase-admin');
-  admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
-  const db = admin.firestore();
+  const { initializeApp, cert, getApps } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  if (!getApps().length) {
+    initializeApp({ credential: cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+  }
+  const db = getFirestore();
 
   // 1. Ensure ARYK's explicit leadership valuation asset exists once for policy v1
   await writeIdempotentLedgerEntry(db, {
