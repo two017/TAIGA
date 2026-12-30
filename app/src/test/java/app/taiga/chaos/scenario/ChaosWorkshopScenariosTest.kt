@@ -14,15 +14,23 @@ class ChaosWorkshopScenariosTest {
         for (preset in ChaosPreset.entries) {
             val scenario = buildChaosScenario(preset)
             var world = PhysicsWorld.create(scenario)
-            repeat(120) {
-                val res = world.step()
-                assertTrue("Preset $preset rejected at tick ${world.tick}", res is StepResult.Advanced)
-                world = (res as StepResult.Advanced).world
+            repeat(240) {
+                when (val res = world.step()) {
+                    is StepResult.Advanced -> world = res.world
+                    is StepResult.Rejected -> {
+                        assertTrue(
+                            "Preset $preset rejected at tick ${res.failure.failedTick}: " +
+                                "${res.failure.code} (body=${res.failure.offendingBodyId})",
+                            false,
+                        )
+                    }
+                }
             }
             val snap = world.snapshot()
+            assertTrue(snap.encode().isNotEmpty())
             val restored = snap.restore()
             assertEquals(world.stateHash(), restored.stateHash())
-            assertEquals(120L, restored.tick)
+            assertEquals(240L, restored.tick)
         }
     }
 }

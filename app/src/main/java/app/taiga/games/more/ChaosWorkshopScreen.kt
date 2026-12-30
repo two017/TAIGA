@@ -83,6 +83,14 @@ private const val ARENA_HEIGHT = 10.5
 private const val MAX_DYNAMIC_BODIES = 32
 private const val MAX_FLING_SPEED = 15.0
 
+internal val CHAOS_SANDBOX_RULESET = ChaosRuleset(
+    velocityIterations = 12,
+    positionIterations = 8,
+    maxCorrectionPerContactPerIteration = 0.025,
+    maxCorrectionPerBodyPerTick = 0.06,
+    maxResidualPenetration = 0.015,
+)
+
 private fun rotDeg(deg: Double): Rotation {
     val rad = Math.toRadians(deg)
     return Rotation.fromVector(cos(rad), sin(rad))
@@ -120,88 +128,89 @@ internal fun buildChaosScenario(preset: ChaosPreset): Scenario {
     when (preset) {
         ChaosPreset.DOMINO -> {
             // Angled launch ramp on upper-left
-            bodies += Body.static(nextId++, Shape.Box(1.6, 0.14), rampMat, Vec2(-2.1, 6.2), rotDeg(-22.0))
-            // Rolling heavy striker ball
+            bodies += Body.static(nextId++, Shape.Box(1.55, 0.14), rampMat, Vec2(-2.1, 6.2), rotDeg(-22.0))
+            // Rolling heavy striker ball (clears ramp top by > 0.25m)
             bodies += Body.dynamic(
                 id = nextId++,
-                shape = Shape.Circle(0.42),
+                shape = Shape.Circle(0.40),
                 material = steelMat,
-                mass = 4.5,
-                position = Vec2(-3.2, 7.3),
-                velocity = Vec2(2.6, 0.0),
+                mass = 4.0,
+                position = Vec2(-3.2, 7.45),
+                velocity = Vec2(2.4, 0.0),
             )
-            // Row of standing dominoes on the floor
-            for (i in 0..5) {
+            // 5 standing dominoes spaced cleanly with no floor-seam or target overlap
+            val dominoXs = listOf(-1.10, -0.30, 0.50, 1.30, 2.25)
+            for (dx in dominoXs) {
                 bodies += Body.dynamic(
                     id = nextId++,
-                    shape = Shape.Box(0.14, 0.92),
+                    shape = Shape.Box(0.14, 0.85),
                     material = crateMat,
                     mass = 1.1,
-                    position = Vec2(-0.6 + i * 0.72, 0.94),
+                    position = Vec2(dx, 0.86),
                 )
             }
-            // Target bouncy orbs waiting at the far right
-            bodies += Body.dynamic(nextId++, Shape.Circle(0.32), rubberMat, 0.9, Vec2(3.45, 0.40))
-            bodies += Body.dynamic(nextId++, Shape.Circle(0.28), rubberMat, 0.7, Vec2(3.40, 1.15))
+            // Target bouncy orbs waiting at far right (> 0.50m clearance from last domino)
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.32), rubberMat, 0.9, Vec2(3.25, 0.40))
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.28), rubberMat, 0.7, Vec2(3.25, 1.20))
         }
 
         ChaosPreset.HOPPER -> {
             // Zig-zag static deflectors
-            bodies += Body.static(nextId++, Shape.Box(1.45, 0.12), rampMat, Vec2(-1.7, 7.2), rotDeg(-24.0))
-            bodies += Body.static(nextId++, Shape.Box(1.45, 0.12), rampMat, Vec2(1.7, 5.1), rotDeg(24.0))
-            bodies += Body.static(nextId++, Shape.Box(1.45, 0.12), rampMat, Vec2(-1.5, 3.0), rotDeg(-20.0))
-            // Mixed orbs & tumbling crates dropping from top
-            bodies += Body.dynamic(nextId++, Shape.Circle(0.34), rubberMat, 1.0, Vec2(-2.4, 9.2), Vec2(0.8, 0.0))
-            bodies += Body.dynamic(nextId++, Shape.Circle(0.30), rubberMat, 0.8, Vec2(-1.3, 9.5), Vec2(-0.4, 0.0))
-            bodies += Body.dynamic(nextId++, Shape.Box(0.32, 0.32), crateMat, 1.4, Vec2(1.6, 8.8), Vec2(-1.2, 0.0), rotDeg(18.0), 3.0)
-            bodies += Body.dynamic(nextId++, Shape.Circle(0.40), steelMat, 3.0, Vec2(0.3, 8.2), Vec2(1.1, -0.5))
-            bodies += Body.dynamic(nextId++, Shape.Box(0.55, 0.18), crateMat, 1.2, Vec2(-0.6, 7.6), Vec2(0.5, 0.0), rotDeg(-12.0), -2.5)
+            bodies += Body.static(nextId++, Shape.Box(1.40, 0.12), rampMat, Vec2(-1.8, 7.2), rotDeg(-22.0))
+            bodies += Body.static(nextId++, Shape.Box(1.40, 0.12), rampMat, Vec2(1.8, 5.0), rotDeg(22.0))
+            bodies += Body.static(nextId++, Shape.Box(1.40, 0.12), rampMat, Vec2(-1.6, 2.8), rotDeg(-18.0))
+            // Mixed orbs & tumbling crates dropping from top with clean clearance
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.32), rubberMat, 1.0, Vec2(-2.5, 9.2), Vec2(0.8, 0.0))
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.28), rubberMat, 0.8, Vec2(-1.2, 9.5), Vec2(-0.3, 0.0))
+            bodies += Body.dynamic(nextId++, Shape.Box(0.32, 0.32), crateMat, 1.4, Vec2(1.7, 8.8), Vec2(-1.0, 0.0), rotDeg(18.0), 2.5)
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.36), steelMat, 2.8, Vec2(0.3, 8.3), Vec2(0.9, -0.4))
+            bodies += Body.dynamic(nextId++, Shape.Box(0.50, 0.16), crateMat, 1.2, Vec2(1.9, 6.7), Vec2(-0.5, 0.0), rotDeg(-10.0), -2.0)
         }
 
         ChaosPreset.STACK -> {
-            // Pyramid of crates on the right
+            // 3-row pyramid of crates on the right
             val size = 0.36
-            val baseX = 0.6
-            for (row in 0..3) {
-                val cols = 4 - row
-                val startX = baseX + row * (size * 1.05)
-                val y = size + 0.01 + row * (size * 2.02)
+            val baseX = 0.85
+            for (row in 0..2) {
+                val cols = 3 - row
+                val startX = baseX + row * 0.40
+                val y = size + 0.01 + row * (size * 2.0 + 0.02)
                 for (c in 0 until cols) {
                     bodies += Body.dynamic(
                         id = nextId++,
                         shape = Shape.Box(size, size),
                         material = crateMat,
                         mass = 1.2,
-                        position = Vec2(startX + c * (size * 2.1), y),
+                        position = Vec2(startX + c * 0.80, y),
                     )
                 }
             }
-            // High-speed cannonball aimed straight at the pyramid
+            // Heavy striker aimed straight into the pyramid
             bodies += Body.dynamic(
                 id = nextId++,
-                shape = Shape.Circle(0.44),
+                shape = Shape.Circle(0.42),
                 material = steelMat,
-                mass = 5.5,
-                position = Vec2(-3.0, 2.2),
-                velocity = Vec2(10.5, 2.2),
+                mass = 3.8,
+                position = Vec2(-2.8, 1.55),
+                velocity = Vec2(7.2, 1.6),
             )
         }
 
         ChaosPreset.SANDBOX -> {
-            bodies += Body.static(nextId++, Shape.Box(1.3, 0.14), rampMat, Vec2(0.0, 3.6), rotDeg(12.0))
-            bodies += Body.dynamic(nextId++, Shape.Circle(0.40), rubberMat, 1.2, Vec2(-1.2, 7.2), Vec2(2.0, 0.0))
-            bodies += Body.dynamic(nextId++, Shape.Box(0.45, 0.45), crateMat, 1.8, Vec2(1.4, 6.8), Vec2(-1.5, 0.0), rotDeg(20.0), 2.0)
-            bodies += Body.dynamic(nextId++, Shape.Box(0.85, 0.16), crateMat, 1.5, Vec2(0.0, 5.2), Vec2.ZERO, rotDeg(-10.0), -1.0)
+            bodies += Body.static(nextId++, Shape.Box(1.30, 0.14), rampMat, Vec2(0.0, 3.6), rotDeg(12.0))
+            bodies += Body.dynamic(nextId++, Shape.Circle(0.38), rubberMat, 1.2, Vec2(-1.4, 7.2), Vec2(1.8, 0.0))
+            bodies += Body.dynamic(nextId++, Shape.Box(0.40, 0.40), crateMat, 1.8, Vec2(1.5, 6.8), Vec2(-1.4, 0.0), rotDeg(20.0), 2.0)
+            bodies += Body.dynamic(nextId++, Shape.Box(0.80, 0.16), crateMat, 1.5, Vec2(0.0, 5.4), Vec2.ZERO, rotDeg(-10.0), -1.0)
         }
     }
 
     return Scenario(
         schemaVersion = SCENARIO_SCHEMA_VERSION,
-        engineVersion = ChaosRuleset.MVP.engineVersion,
+        engineVersion = CHAOS_SANDBOX_RULESET.engineVersion,
         fixedDt = DT,
         gravity = GRAVITY,
         bodies = bodies,
-        ruleset = ChaosRuleset.MVP,
+        ruleset = CHAOS_SANDBOX_RULESET,
     )
 }
 
@@ -375,15 +384,23 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
         }
         val nextId = ((currentBodies.maxOfOrNull { it.id } ?: 100) + 1)
         val added = makeSpawnBody(tool, nextId, spawnPos, vel)
+        val overlapsExisting = (staticBodies + keptDynamic).any { existing ->
+            val minSep = existing.shape.cornerRadius + added.shape.cornerRadius + 0.04
+            hypot(added.position.x - existing.position.x, added.position.y - existing.position.y) < minSep
+        }
+        if (overlapsExisting) {
+            statusBanner = "Tap an open spot to spawn ${tool.label}"
+            return
+        }
 
         val rebuilt = runCatching {
             val scenario = Scenario(
                 schemaVersion = SCENARIO_SCHEMA_VERSION,
-                engineVersion = ChaosRuleset.MVP.engineVersion,
+                engineVersion = CHAOS_SANDBOX_RULESET.engineVersion,
                 fixedDt = DT,
                 gravity = GRAVITY,
                 bodies = staticBodies + keptDynamic + added,
-                ruleset = ChaosRuleset.MVP,
+                ruleset = CHAOS_SANDBOX_RULESET,
             )
             PhysicsWorld.create(scenario)
         }
@@ -427,11 +444,11 @@ fun ChaosWorkshopScreen(onBack: () -> Unit) {
             PhysicsWorld.create(
                 Scenario(
                     schemaVersion = SCENARIO_SCHEMA_VERSION,
-                    engineVersion = ChaosRuleset.MVP.engineVersion,
+                    engineVersion = CHAOS_SANDBOX_RULESET.engineVersion,
                     fixedDt = DT,
                     gravity = GRAVITY,
                     bodies = bodies,
-                    ruleset = ChaosRuleset.MVP,
+                    ruleset = CHAOS_SANDBOX_RULESET,
                 ),
             )
         }.onSuccess {
