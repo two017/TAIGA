@@ -382,6 +382,80 @@ service cloud.firestore {
       allow delete: if isMember() && resource.data.host == me();
     }
 
+    // Blackjack online tables (1–4 players vs Dealer).
+    match /blackjack/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && me() in request.resource.data.players
+        && request.resource.data.status == 'open'
+        && request.resource.data.players is list
+        && request.resource.data.players.size() >= 1
+        && request.resource.data.players.size() <= 4
+        && request.resource.data.state is string
+        && request.resource.data.state.size() <= 16384;
+      allow update: if isMember()
+        && me() in resource.data.players
+        && request.resource.data.host == resource.data.host
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.state is string
+        && request.resource.data.state.size() <= 16384
+        && request.resource.data.status in ['open', 'done', 'closed'];
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
+    // High-Low Daily Duel leaderboard (one doc per day/player; strictly higher streak or same streak + more cards).
+    match /highlow/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['day', 'who', 'by', 'host', 'streak', 'cards', 'seed', 'at'])
+        && request.resource.data.by == me()
+        && request.resource.data.host == me()
+        && request.resource.data.who == me()
+        && request.resource.data.day is string
+        && request.resource.data.day.size() == 10
+        && id == request.resource.data.day + '_' + me()
+        && request.resource.data.streak is int && request.resource.data.streak >= 0
+        && request.resource.data.cards is int && request.resource.data.cards >= 2
+        && request.resource.data.seed is int
+        && request.resource.data.at is int && request.resource.data.at > 0;
+      allow update: if isMember()
+        && request.resource.data.keys().hasOnly(['day', 'who', 'by', 'host', 'streak', 'cards', 'seed', 'at'])
+        && resource.data.by == me()
+        && request.resource.data.by == me()
+        && request.resource.data.host == me()
+        && request.resource.data.who == me()
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.streak is int && request.resource.data.streak >= 0
+        && request.resource.data.cards is int && request.resource.data.cards >= 2
+        && (request.resource.data.streak > resource.data.streak
+            || (request.resource.data.streak == resource.data.streak
+                && request.resource.data.cards > resource.data.cards))
+        && request.resource.data.seed is int
+        && request.resource.data.at is int && request.resource.data.at > 0;
+      allow delete: if isMember() && resource.data.by == me();
+    }
+
+    // Battleship tournaments (round-robin + playoffs, up to 2 bots).
+    match /bship_tour/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && request.resource.data.status == 'lobby';
+      allow update: if isMember();
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
+    // Chain Reaction tournaments (round-robin + playoffs, up to 2 bots).
+    match /chain_tour/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.host == me()
+        && request.resource.data.status == 'lobby';
+      allow update: if isMember();
+      allow delete: if isMember() && resource.data.host == me();
+    }
+
     // Daily Word spoiler-free runs per day (each member writes only their own key inside scores map).
     match /dailyword/{day} {
       allow read, create, update: if isMember();
