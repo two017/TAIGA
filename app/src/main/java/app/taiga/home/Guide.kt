@@ -144,10 +144,26 @@ fun PlayBanner(modifier: Modifier = Modifier, onPlay: () -> Unit) {
 
 @Composable
 private fun PlayCard(title: String, line: String, bg: Color, ink: Color, borderColor: Color?, modifier: Modifier, onTap: () -> Unit) {
+    val isHero = bg != Color.Transparent
+    val bracketCol = if (isHero) ink.copy(alpha = 0.55f) else Orange.copy(alpha = 0.65f)
     Column(
-        modifier.press(title) { onTap() }.background(bg).then(if (borderColor != null) Modifier.border(1.dp, borderColor) else Modifier).padding(14.dp),
+        modifier
+            .press(title) { onTap() }
+            .background(bg)
+            .then(if (borderColor != null) Modifier.border(1.dp, borderColor) else Modifier)
+            .tacticalFrame(
+                bracketColor = bracketCol,
+                sheenColor = ink.copy(alpha = if (isHero) 0.14f else 0f),
+                showSheen = isHero,
+            )
+            .padding(14.dp),
     ) {
-        BasicText(title, style = sans(900, 19.sp, ink, tracking = (-0.6).sp, line = 19.sp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            BasicText(title, Modifier.weight(1f), style = sans(900, 19.sp, ink, tracking = (-0.6).sp, line = 19.sp))
+            if (isHero) {
+                HudPulseDot(color = ink, dotSize = 5.5.dp)
+            }
+        }
         Spacer(Modifier.height(6.dp))
         BasicText(line, style = sans(600, 11.sp, ink.copy(alpha = 0.8f), line = 14.sp))
     }
@@ -173,6 +189,8 @@ fun PlaySection(
     val hair = SheetInk.copy(alpha = 0.35f)
     Column(modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 22.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            HudPulseDot(color = Orange, dotSize = 6.dp)
+            Spacer(Modifier.width(5.dp))
             BasicText("PLAY", style = geo(700, 10.sp, Orange, tracking = 1.4.sp))
             Spacer(Modifier.width(8.dp))
             NewTag("play")
