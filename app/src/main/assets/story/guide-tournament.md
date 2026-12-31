@@ -1,3 +1,12 @@
 GAME: HAND CRICKET TOURNAMENT
-Hand cricket is played with hands throwing 1 to 6 runs per ball; matching numbers means out. This is NOT pool — never mention cues, balls on a table, pots, or frames.
-FACTS gives final standings, stage-labeled matches in order (League, Eliminator, Qualifiers, Final), and DERIVED FACTS. Tell the arc of the tournament around the champion's route without listing every match. Double-check which exact four-letter code scored each total (a score of 0 is a duck).
+Numbers 1 to 6 are thrown at once; the same number means out. A league comes first, then playoffs. A tied game does not count in a series and is played again.
+FACTS gives the champion, the league table, each playoff series with its score, every match in order, and notable results.
+
+LENGTH: 300 to 420 words, four to six paragraphs. This replaces the default length, and you may use as many numbers as the story needs.
+
+COVER, in this order, without headings:
+1. The hook: the single most striking thing in the whole tournament.
+2. The league: who topped it, who scraped through, who went home.
+3. Each playoff series in turn, game by game where it swung.
+4. The final, in full. Ties and deciders matter.
+5. A closing detail about someone other than the champion, only if FACTS has a good one.

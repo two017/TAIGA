@@ -32,14 +32,18 @@ object StoryWriter {
     val texts = mutableStateMapOf<Long, String>()
 
     /** Which game these facts describe, so the writer gets that game's brief and no other. */
-    private fun guide(facts: String): String? = when {
-        facts.contains("Pots, shooter") || facts.contains("Cutthroat", ignoreCase = true) && !facts.startsWith("Pool,") -> "cutthroat"
-        facts.startsWith("A hand cricket tournament") -> "tournament"
-        facts.contains("cricket", ignoreCase = true) || facts.contains("handc") -> "cricket"
-        facts.startsWith("Dots and Boxes") -> "dots"
-        facts.startsWith("Pool,") -> "pool3d"
-        facts.contains("ludo", ignoreCase = true) -> "ludo"
-        else -> null
+    private fun guide(facts: String): String {
+        val head = facts.lineSequence().firstOrNull().orEmpty().lowercase()
+        return when {
+            "hand cricket tournament" in head -> "tournament"
+            "real cricket" in head -> "cricket"
+            "cricket" in head || "handc" in head -> "handcricket"
+            head.startsWith("dots and boxes") -> "dots"
+            head.startsWith("pool,") -> "pool3d"
+            "ludo" in head -> "ludo"
+            "cutthroat" in head -> "cutthroat"
+            else -> "general"
+        }
     }
 
     private class Refused(val code: Int, why: String) : Exception("$code: $why")
@@ -83,7 +87,7 @@ object StoryWriter {
         thread {
             runCatching {
                 fun asset(name: String) = app.assets.open("story/$name").bufferedReader().use { it.readText() }
-                val system = asset("system-prompt.md") + guide(facts)?.let { "\n\n" + asset("guide-$it.md") }.orEmpty() + if (slang) asset("voice-slang.md") else ""
+                val system = asset("system-prompt.md") + "\n\n" + asset("guide-${guide(facts)}.md") + if (slang) asset("voice-slang.md") else ""
                 val (answer, model) = generate(app, system, facts)
                 val raw = answer.replace("**", "").trim()
                 val titled = Regex("^TITLE:\\s*(.+)", RegexOption.IGNORE_CASE).find(raw)

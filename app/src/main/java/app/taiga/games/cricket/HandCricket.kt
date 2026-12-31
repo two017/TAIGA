@@ -1151,6 +1151,24 @@ fun TourStats(doc: Map<String, Any?>, matches: List<LoggedMatch>) {
             if (records.isNotEmpty()) appendLine("- Win-loss records: " + records.joinToString(", "))
             if (topScore != null) appendLine("- Highest single innings: ${topScore.first} scored ${topScore.second} (against ${topScore.third})")
             if (ducks.isNotEmpty()) appendLine("- Ducks (0): " + ducks.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.key} x${it.value}" })
+            appendLine("LEAGUE TABLE:")
+            Tourney.table(games, players, cfg).forEachIndexed { i, r ->
+                appendLine("- ${i + 1}. ${r.name}: played ${r.played}, won ${r.won}, lost ${r.lost}, tied ${r.tied}, ${r.pts} points, run difference ${r.diff}")
+            }
+            val series = games.filter { it.stage != Tourney.STAGE_LEAGUE }.groupBy { it.stage }
+            if (series.isNotEmpty()) appendLine("PLAYOFF SERIES:")
+            series.forEach { (stage, list) ->
+                val (x, y) = list.first().a to list.first().b
+                val ties = list.count { it.w == "tie" }
+                appendLine(
+                    "- ${stageNames[stage] ?: stage}: $x won ${list.count { it.w == x }}, $y won ${list.count { it.w == y }}" +
+                        (if (ties > 0) ", tied $ties" else "") + ", over ${list.size} game(s)",
+                )
+            }
+            val decided = games.filter { it.w != "tie" }
+            appendLine("NOTABLE:")
+            decided.maxByOrNull { kotlin.math.abs(it.ra - it.rb) }?.let { appendLine("- Widest margin: ${it.w} by ${kotlin.math.abs(it.ra - it.rb)} runs, ${stageNames[it.stage] ?: it.stage}") }
+            decided.minByOrNull { kotlin.math.abs(it.ra - it.rb) }?.let { appendLine("- Closest result: ${it.w} by ${kotlin.math.abs(it.ra - it.rb)} run(s), ${stageNames[it.stage] ?: it.stage}") }
             appendLine("MATCHES IN ORDER:")
             games.forEach { g ->
                 val st = stageNames[g.stage] ?: g.stage

@@ -7,4 +7,4 @@ Write the chronicle in natural Hinglish with an authentic Bihari Hindi flavor â€
 - Talk strictly about the game named in FACTS using only that game's own words (never mention cues or tables unless the game is actually pool).
 - Use exact four-letter codes: ARYR, ARYK, NIKK, AYUR. Never misspell them and never swap anyone's score with someone else's.
 - Keep out: sexual remarks about women, anything about religion or caste, family, looks, or health. Roast the game and the scoreline.
-- At most two exclamation marks in the whole piece. No emoji. Length: 60 to 160 words, two to four short paragraphs.
+- At most two exclamation marks in the whole piece. No emoji. Keep to the length set by the game brief, or 60 to 160 words if it sets none.
