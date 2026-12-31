@@ -108,7 +108,8 @@ fun GamesScreen(
     val haptic = LocalHapticFeedback.current
     val handTours = LocalHandTours.current
     val dotsGames = LocalDotsBoxes.current
-    val games = remember(matches, handTours, dotsGames) { liveGames(matches, handTours, dotsGames).filter { it.onTab } }
+    val tourneys = LocalGameTourneys.current
+    val games = remember(matches, handTours, dotsGames, tourneys) { liveGames(matches, handTours, dotsGames).filter { it.onTab } + tourRows(tourneys) }
     Column(Modifier.fillMaxSize().background(SheetBg).statusBarsPadding().verticalScroll(rememberScrollState())) {
         // The poster
         Poster(listOf("WHO", "KEEPS—", "WINNING"), SheetInk)
@@ -138,7 +139,7 @@ fun GamesScreen(
                 val ink = if (lead) OnAccent else if (x > 0) SheetBg else BrandBlack
                 Column(
                     Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
-                        .pointerInput(g.key) { detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onHold(g.key) }) { onOpen(g.key) } }
+                        .pointerInput(g.key) { detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!g.key.startsWith("t_")) onHold(g.key) }) { onOpen(g.key) } }
                         .background(cardBg)
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                         .wrapContentWidth(Alignment.Start, unbounded = true),
@@ -193,7 +194,7 @@ private fun CatalogueRow(idx: Int, g: GameDef, who: String?, art: Art, onOpen: (
     val all = g.v.values
     Column(
         Modifier.fillMaxWidth().pointerInput(g.key) {
-            detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onHold(g.key) }) { onOpen(g.key) }
+            detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!g.key.startsWith("t_")) onHold(g.key) }) { onOpen(g.key) }
         },
     ) {
         Spacer(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(SheetInk.copy(alpha = 0.22f)))
@@ -270,8 +271,10 @@ fun GameBody(
             "dots" -> DotsBoxesView(LocalDotsBoxes.current)
             "digit" -> DigitView()
             "duel" -> DuelView(matches)
+            else -> if (key.startsWith("t_")) GameTourPage(key)
         }
-        MatchHistorySection(
+        // tournament rows come from the games app, so there is nothing to log by hand
+        if (!key.startsWith("t_")) MatchHistorySection(
             gameKey = key,
             matches = matches,
             repo = repo,
@@ -319,7 +322,7 @@ fun GameDetail(
     Box(
         Modifier.fillMaxSize().background(Black).pointerInput(key) {
             // holding any quiet part of the page opens the deck on this game
-            detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onHold(key) }) { }
+            detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!key.startsWith("t_")) onHold(key) }) { }
         },
     ) {
         GameBody(
@@ -329,7 +332,7 @@ fun GameDetail(
             onPlayLudo = onPlayLudo,
         )
         BackPill(onBack, Modifier.align(Alignment.BottomStart), tag = "game:$key")
-        LogPill({ onLog(key) }, Modifier.align(Alignment.BottomEnd), tag = "game:$key")
+        if (!key.startsWith("t_")) LogPill({ onLog(key) }, Modifier.align(Alignment.BottomEnd), tag = "game:$key")
         if (logOpen) {
             MatchLogScreen(key, matches, { onLog(key) }, { dayId = it }) { logOpen = false }
         }
