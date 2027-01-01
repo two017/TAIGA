@@ -52,13 +52,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: python3 tools/whatsnew.py "${GITHUB_REF_NAME}"
       - name: Unit tests
-        run: gradle --no-daemon :app:testDebugUnitTest --stacktrace
+        run: gradle --no-daemon :app:testPubDebugUnitTest :app:testPersonalDebugUnitTest --stacktrace
       - name: Build APKs
         env:
           TAIGA_KEYSTORE_PASSWORD: ${{ secrets.TAIGA_KEYSTORE_PASSWORD }}
           TAIGA_KEY_ALIAS: ${{ secrets.TAIGA_KEY_ALIAS }}
           TAIGA_KEY_PASSWORD: ${{ secrets.TAIGA_KEY_PASSWORD }}
-        run: gradle --no-daemon :app:assembleDebug :app:assembleRelease --stacktrace
+        run: gradle --no-daemon :app:assemblePubDebug :app:assemblePubRelease --stacktrace
       - uses: actions/upload-artifact@v7
         with:
           name: taiga-apk
@@ -66,12 +66,12 @@ jobs:
           # The default of 90 days filled the storage allowance (178 builds, about 9 GB) and made the upload fail.
           retention-days: 1
           path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/pub/debug/*.apk
+            app/build/outputs/apk/pub/release/*.apk
       # the app's updater reads the build number from this file name
       - name: Name the release APK (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
-        run: cp app/build/outputs/apk/release/app-release.apk "taiga-${GITHUB_RUN_NUMBER}.apk"
+        run: cp app/build/outputs/apk/pub/release/app-pub-release.apk "taiga-${GITHUB_RUN_NUMBER}.apk"
       - name: Attach APK to release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3

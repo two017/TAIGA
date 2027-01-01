@@ -184,6 +184,7 @@ fun PlaySection(
     onWealth: () -> Unit = {},
     onIntelligence: () -> Unit = {},
     onChaosWorkshop: () -> Unit = {},
+    onHcAdvisor: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val hair = SheetInk.copy(alpha = 0.35f)
@@ -201,6 +202,7 @@ fun PlaySection(
         PlayCard("THE SIGNAL ROOM", "Bayesian case files. Weigh evidence, update the odds, and score your confidence.", SheetInk, SheetBg, null, Modifier.fillMaxWidth().heightIn(min = 88.dp)) { Fresh.mark(ctx, "signal-room"); onSignalRoom() }
         Spacer(Modifier.height(8.dp))
         PlayCard("CHAOS WORKSHOP", "Deterministic 240Hz physics sandbox: fling orbs & crates, build chain reactions, snap & rewind.", Orange, OnAccent, null, Modifier.fillMaxWidth().heightIn(min = 88.dp)) { Fresh.mark(ctx, "chaos-workshop"); onChaosWorkshop() }
+        PersonalAdvisorCards(onHand = { Fresh.mark(ctx, "play"); onHand() }, onAdvisor = onHcAdvisor)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlayCard("TAIGA WEALTH", "Internal TGC index, audited ledger & leadership asset.", Color.Transparent, SheetInk, hair, Modifier.weight(1f).heightIn(min = 88.dp)) { onWealth() }

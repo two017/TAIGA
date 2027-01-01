@@ -36,6 +36,16 @@ android {
         }
     }
 
+    flavorDimensions += "tier"
+    productFlavors {
+        create("pub") {
+            dimension = "tier"
+        }
+        create("personal") {
+            dimension = "tier"
+        }
+    }
+
     buildTypes {
         debug {
             if (taigaKeystore != null) signingConfig = signingConfigs.getByName("taiga")

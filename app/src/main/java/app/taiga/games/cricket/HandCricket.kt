@@ -1099,6 +1099,7 @@ private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick:
                 style = sans(800, 10.sp, ink.copy(alpha = 0.65f), tracking = 1.4.sp),
             )
             Spacer(Modifier.height(10.dp))
+            PersonalRoomAdvisorStrip(room = m, who = who, role = role, ink = ink)
             when {
                 role == "watch" -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     BasicText("Your throws are for the other two.", style = sans(500, 13.sp, ink.copy(alpha = 0.6f)))
