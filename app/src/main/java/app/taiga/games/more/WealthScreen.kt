@@ -307,6 +307,39 @@ internal fun buildPreviewLedger(
     )
 }
 
+internal fun mergeAuthoritativeAndPreviewLedger(
+    cloudPosted: List<WealthTransaction>,
+    previewEntries: List<WealthTransaction>,
+): List<WealthTransaction> {
+    if (cloudPosted.isEmpty()) return previewEntries
+    val out = ArrayList<WealthTransaction>(cloudPosted.size + previewEntries.size)
+    val seenKeys = HashSet<String>()
+    val seenSlots = HashSet<String>()
+
+    fun slotOf(tx: WealthTransaction): String = "${tx.type.name}|${tx.sourceId}|${tx.playerId}"
+
+    cloudPosted.forEach { tx ->
+        if (seenKeys.add(tx.sourceKey)) {
+            seenSlots.add(slotOf(tx))
+            out += tx
+        }
+    }
+    previewEntries.forEach { tx ->
+        if (tx.sourceKey in seenKeys) return@forEach
+        if (tx.type != WealthEntryType.WAGER_STAKE &&
+            tx.type != WealthEntryType.WAGER_PAYOUT &&
+            tx.type != WealthEntryType.WAGER_REFUND &&
+            slotOf(tx) in seenSlots
+        ) {
+            return@forEach
+        }
+        seenKeys.add(tx.sourceKey)
+        seenSlots.add(slotOf(tx))
+        out += tx
+    }
+    return out
+}
+
 internal fun formatTgc(value: Tgc): String = "%,d TGC".format(value.value)
 internal fun formatSignedTgc(value: Tgc): String = (if (value.value > 0L) "+" else "") + formatTgc(value)
 
@@ -325,18 +358,45 @@ fun WealthScreen(
 
     var localPools by remember { mutableStateOf(WagerLocalStore.load(ctx)) }
     var cloudPools by remember { mutableStateOf<List<WagerPool>>(emptyList()) }
+    var cloudPostedLedger by remember { mutableStateOf<List<WealthTransaction>>(emptyList()) }
+    var peerVerifications: Map<String, String> by remember { mutableStateOf(emptyMap()) }
+    var verifyFeedback by remember { mutableStateOf<String?>(null) }
+
     DisposableEffect(Unit) {
-        val stop = ErebusCloud.listenWagerPools(ctx) { cloudPools = it }
-        onDispose { stop() }
+        val stopPools = ErebusCloud.listenWagerPools(ctx) { cloudPools = it }
+        val stopLedger = ErebusCloud.listenWealthLedger(ctx) { cloudPostedLedger = it }
+        val stopVerif = ErebusCloud.listenMatchVerifications(ctx) { peerVerifications = it }
+        onDispose {
+            stopPools()
+            stopLedger()
+            stopVerif()
+        }
     }
     val allPools = remember(localPools, cloudPools) { mergeWagerPools(localPools, cloudPools) }
-
-    val isAuthoritative = postedLedger.isNotEmpty()
-    val preview = remember(archiveMatches, allPools, isAuthoritative) {
-        if (isAuthoritative) PreviewLedgerResult(postedLedger, archiveMatches.size, 0, 0, 0)
-        else buildPreviewLedger(archiveMatches, allPools, policy)
+    val effectivePosted = remember(postedLedger, cloudPostedLedger) {
+        if (postedLedger.isNotEmpty()) postedLedger else cloudPostedLedger
     }
-    val ledger = preview.entries
+    val isAuthoritative = effectivePosted.isNotEmpty()
+    val preview = remember(archiveMatches, allPools) {
+        buildPreviewLedger(archiveMatches, allPools, policy)
+    }
+    val ledger = remember(effectivePosted, preview) {
+        mergeAuthoritativeAndPreviewLedger(effectivePosted, preview.entries)
+    }
+    val pendingPeerMatches = remember(matches, peerVerifications, me) {
+        if (me == null || me !in ORDER) emptyList()
+        else matches
+            .filter { m ->
+                m.id > 0L &&
+                    m.source != RECORD &&
+                    m.by.isNotBlank() &&
+                    m.by != me &&
+                    m.id.toString() !in peerVerifications &&
+                    m.game in policy.gamePolicies
+            }
+            .sortedByDescending { it.at }
+            .take(4)
+    }
 
     val balances: Map<String, WealthBalance> = remember(ledger) {
         ORDER.associateWith { player -> calculateWealthBalance(player, ledger) }
@@ -438,12 +498,61 @@ fun WealthScreen(
                 Spacer(Modifier.height(4.dp))
                 BasicText(
                     if (isAuthoritative) {
-                        "Balances reconstructed directly from immutable posted Firestore transactions."
+                        "Synced ${effectivePosted.size} posted Firestore entries + ${preview.settledMatches} archive matches & ${preview.settledPools} settled pools."
                     } else {
                         "Tracking ${preview.settledMatches} matches, ${preview.titlesCredited} titles, and ${preview.settledPools} settled wager pools (${preview.skippedMatches} incomplete skipped)."
                     },
                     style = sans(400, 11.sp, ink.copy(alpha = 0.72f), line = 16.sp),
                 )
+            }
+
+            if (pendingPeerMatches.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ink.copy(alpha = 0.045f))
+                        .border(1.dp, Orange.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                ) {
+                    BasicText("PEER MATCH VERIFICATION (${pendingPeerMatches.size})", style = geo(700, 8.sp, Orange, tracking = 1.sp))
+                    Spacer(Modifier.height(3.dp))
+                    BasicText(
+                        "Confirm a friend's logged match so the backend Wealth worker posts official TGC rewards.",
+                        style = sans(400, 10.5.sp, ink.copy(alpha = 0.72f), line = 14.sp),
+                    )
+                    verifyFeedback?.let { msg ->
+                        Spacer(Modifier.height(5.dp))
+                        BasicText(msg, style = sans(600, 10.5.sp, Orange))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    pendingPeerMatches.forEach { m ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                BasicText(m.title.ifBlank { m.game.uppercase(Locale.US) }, style = sans(700, 11.5.sp, ink), maxLines = 1)
+                                BasicText("Logged by ${m.by}", style = geo(600, 7.5.sp, ink.copy(alpha = 0.55f)))
+                            }
+                            BasicText(
+                                "CONFIRM →",
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Orange)
+                                    .press("verify-m-${m.id}") {
+                                        val confirmer = me ?: return@press
+                                        ErebusCloud.confirmMatchVerification(ctx, m.id.toString(), confirmer) { err ->
+                                            verifyFeedback = err ?: "Verified ${m.title.ifBlank { m.game }} — TGC posts on next cycle!"
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                style = geo(700, 7.5.sp, OnAccent, tracking = 0.7.sp),
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(18.dp))
@@ -739,7 +848,7 @@ fun WealthScreen(
                                                     poolId = "pool_${newGameKey}_$now",
                                                     gameKey = newGameKey,
                                                     matchTitle = label,
-                                                    createdBy = activeBettor,
+                                                    createdBy = if (me in ORDER) me!! else activeBettor,
                                                     participants = ORDER.filter { it in newParticipants },
                                                     status = WagerPoolStatus.OPEN,
                                                     createdAt = now,
@@ -1003,9 +1112,13 @@ fun WealthScreen(
                                                                     placedAt = now,
                                                                 )
                                                                 savePoolLocally(pool.copy(bets = pool.bets + bet))
-                                                                ErebusCloud.placeWagerBet(ctx, bet) { err ->
-                                                                    wagerFeedback = err
-                                                                        ?: "$activeBettor staked ${formatTgc(Tgc(amt))} on $effectiveTarget!"
+                                                                if (me in ORDER && activeBettor != me) {
+                                                                    wagerFeedback = "Saved locally for $activeBettor — cloud bets must be placed from $activeBettor's signed-in phone."
+                                                                } else {
+                                                                    ErebusCloud.placeWagerBet(ctx, bet) { err ->
+                                                                        wagerFeedback = err
+                                                                            ?: "$activeBettor staked ${formatTgc(Tgc(amt))} on $effectiveTarget!"
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -1128,8 +1241,8 @@ fun WealthScreen(
                                                                         ),
                                                                     )
                                                                     settleWinners = emptySet()
-                                                                    ErebusCloud.updateWagerPoolStatus(ctx, pool.poolId, "READY_TO_SETTLE", pool.lockedAt ?: now, winnersList) { _ ->
-                                                                        wagerFeedback = res.note
+                                                                    ErebusCloud.updateWagerPoolStatus(ctx, pool.poolId, "READY_TO_SETTLE", pool.lockedAt ?: now, winnersList) { err ->
+                                                                        wagerFeedback = if (err == null) "${res.note} (synced to cloud)" else "${res.note} · Cloud: $err"
                                                                     }
                                                                 }
                                                             }

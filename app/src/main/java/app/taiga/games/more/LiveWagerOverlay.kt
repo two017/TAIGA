@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.taiga.wealth.Tgc
+import app.taiga.wealth.WealthTransaction
 import app.taiga.wealth.WagerBet
 import app.taiga.wealth.WagerPool
 import app.taiga.wealth.WagerPoolStatus
@@ -87,13 +88,18 @@ fun LiveWagerOverlay(
 
     var localPools by remember { mutableStateOf(WagerLocalStore.load(ctx)) }
     var cloudPools by remember { mutableStateOf<List<WagerPool>>(emptyList()) }
+    var cloudPostedLedger by remember { mutableStateOf<List<WealthTransaction>>(emptyList()) }
 
     LaunchedEffect(sheetOpen, activeGameKey) {
         localPools = WagerLocalStore.load(ctx)
     }
     DisposableEffect(Unit) {
-        val stop = ErebusCloud.listenWagerPools(ctx) { cloudPools = it }
-        onDispose { stop() }
+        val stopPools = ErebusCloud.listenWagerPools(ctx) { cloudPools = it }
+        val stopLedger = ErebusCloud.listenWealthLedger(ctx) { cloudPostedLedger = it }
+        onDispose {
+            stopPools()
+            stopLedger()
+        }
     }
 
     val allPools = remember(localPools, cloudPools) { mergeWagerPools(localPools, cloudPools) }
@@ -106,6 +112,7 @@ fun LiveWagerOverlay(
     val currentPool = activeGamePools.firstOrNull()
 
     val preview = remember(archiveMatches, allPools) { buildPreviewLedger(archiveMatches, allPools, policy) }
+    val mergedLedger = remember(cloudPostedLedger, preview) { mergeAuthoritativeAndPreviewLedger(cloudPostedLedger, preview.entries) }
     val ledger = preview.entries
     val balances = remember(ledger) { ORDER.associateWith { p -> calculateWealthBalance(p, ledger) } }
     val lockedStakes = remember(allPools) {
@@ -323,7 +330,7 @@ fun LiveWagerOverlay(
                                     poolId = "pool_${activeGameKey}_$now",
                                     gameKey = activeGameKey,
                                     matchTitle = "$gameName Live Match",
-                                    createdBy = activeBettor,
+                                    createdBy = if (me in ORDER) me!! else activeBettor,
                                     participants = ORDER.filter { it in newParticipants },
                                     status = WagerPoolStatus.OPEN,
                                     createdAt = now,

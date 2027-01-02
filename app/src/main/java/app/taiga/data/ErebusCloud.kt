@@ -3,6 +3,11 @@ package app.taiga
 import android.content.Context
 import app.taiga.intelligence.IntelligenceAgent
 import app.taiga.wealth.Tgc
+import app.taiga.wealth.settleWagerPool
+import app.taiga.wealth.WealthTransaction
+import app.taiga.wealth.WealthEntryType
+import app.taiga.wealth.WealthEntryStatus
+import app.taiga.wealth.WagerSettlementKind
 import app.taiga.wealth.WagerBet
 import app.taiga.wealth.WagerPool
 import app.taiga.wealth.WagerPoolStatus
@@ -273,12 +278,26 @@ object ErebusCloud {
     ): () -> Unit {
         if (!Cloud.available(ctx)) return {}
         val poolsById = LinkedHashMap<String, WagerPool>()
+        val rawStatuses = HashMap<String, String>()
         val betsByPool = HashMap<String, List<WagerBet>>()
         val betRegs = HashMap<String, ListenerRegistration>()
 
         fun emit() {
             val combined = poolsById.values
-                .map { p -> p.copy(bets = betsByPool[p.poolId].orEmpty()) }
+                .map { p ->
+                    val bets = betsByPool[p.poolId].orEmpty()
+                    val resolvedStatus = if (rawStatuses[p.poolId] == "READY_TO_SETTLE") {
+                        if (bets.isEmpty()) {
+                            WagerPoolStatus.REFUNDED
+                        } else {
+                            val res = runCatching { settleWagerPool(p.copy(bets = bets), p.winnerIds.toSet()) }.getOrNull()
+                            if (res?.kind == WagerSettlementKind.REFUND_ALL) WagerPoolStatus.REFUNDED else WagerPoolStatus.SETTLED
+                        }
+                    } else {
+                        p.status
+                    }
+                    p.copy(status = resolvedStatus, bets = bets)
+                }
                 .sortedByDescending { it.createdAt }
             onChange(combined)
         }
@@ -305,6 +324,7 @@ object ErebusCloud {
                         else -> WagerPoolStatus.OPEN
                     }
                     activeIds += d.id
+                    rawStatuses[d.id] = rawStatus
                     poolsById[d.id] = WagerPool(
                         poolId = d.id,
                         gameKey = gameKey,
@@ -343,6 +363,7 @@ object ErebusCloud {
                 stale.forEach { id ->
                     betRegs.remove(id)?.remove()
                     poolsById.remove(id)
+                    rawStatuses.remove(id)
                     betsByPool.remove(id)
                 }
                 emit()
@@ -353,5 +374,87 @@ object ErebusCloud {
             betRegs.values.forEach { it.remove() }
             betRegs.clear()
         }
+    }
+
+    /** Streams authoritative POSTED wealthLedger transactions written by the backend worker. */
+    fun listenWealthLedger(
+        ctx: Context,
+        onChange: (List<WealthTransaction>) -> Unit,
+    ): () -> Unit {
+        if (!Cloud.available(ctx)) return {}
+        val reg = db.collection("wealthLedger")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(500)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val list = snap.documents.mapNotNull { d ->
+                    val playerId = d.getString("playerId") ?: return@mapNotNull null
+                    val amount = d.getLong("amount") ?: return@mapNotNull null
+                    val type = runCatching { WealthEntryType.valueOf(d.getString("type") ?: "") }.getOrNull()
+                        ?: return@mapNotNull null
+                    val status = runCatching { WealthEntryStatus.valueOf(d.getString("status") ?: "POSTED") }
+                        .getOrDefault(WealthEntryStatus.POSTED)
+                    val sourceId = d.getString("sourceId") ?: d.id
+                    val sourceKey = d.getString("sourceKey") ?: d.id
+                    WealthTransaction(
+                        transactionId = d.getString("transactionId") ?: d.id,
+                        playerId = playerId,
+                        amount = Tgc(amount),
+                        type = type,
+                        sourceId = sourceId,
+                        sourceKey = sourceKey,
+                        policyVersion = (d.getLong("policyVersion") ?: 1L).toInt().coerceAtLeast(1),
+                        description = d.getString("description") ?: type.name,
+                        createdAt = (d.getLong("createdAt") ?: 1L).coerceAtLeast(1L),
+                        createdBy = d.getString("createdBy") ?: "wealth-worker",
+                        status = status,
+                        reversesTransactionId = d.getString("reversesTransactionId"),
+                    )
+                }
+                onChange(list)
+            }
+        return { reg.remove() }
+    }
+
+    /** Streams peer match confirmations (matchId -> confirmedBy). */
+    fun listenMatchVerifications(
+        ctx: Context,
+        onChange: (Map<String, String>) -> Unit,
+    ): () -> Unit {
+        if (!Cloud.available(ctx)) return {}
+        val reg = db.collection("matchVerifications")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val map = LinkedHashMap<String, String>()
+                snap.documents.forEach { d ->
+                    val by = d.getString("confirmedBy")
+                    if (!by.isNullOrBlank()) map[d.id] = by
+                }
+                onChange(map)
+            }
+        return { reg.remove() }
+    }
+
+    /** Peer-confirms a logged match so the backend Wealth worker posts TGC rewards. */
+    fun confirmMatchVerification(
+        ctx: Context,
+        matchId: String,
+        confirmedBy: String,
+        onDone: (String?) -> Unit,
+    ) {
+        if (!Cloud.available(ctx)) {
+            onDone("Cloud unavailable (offline mode).")
+            return
+        }
+        val doc = mapOf(
+            "matchId" to matchId,
+            "confirmedBy" to confirmedBy,
+            "confirmedAt" to System.currentTimeMillis(),
+            "status" to "PEER_CONFIRMED",
+        )
+        db.collection("matchVerifications").document(matchId)
+            .set(doc)
+            .addOnSuccessListener { onDone(null) }
+            .addOnFailureListener { e -> onDone(e.localizedMessage ?: "Verification rejected by Firestore rules.") }
     }
 }
