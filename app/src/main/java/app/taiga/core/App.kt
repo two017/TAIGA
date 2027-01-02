@@ -172,7 +172,6 @@ fun App(sil: Sil, art: Art) {
     var intelligenceOpen by remember { mutableStateOf(false) }
     var chaosWorkshopOpen by remember { mutableStateOf(false) }
     var hcAdvisorOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(matches) { AdvisorContext.matches = matches }
     var themes by remember { mutableStateOf<Map<String, ThemeChoice>>(emptyMap()) }
     var places by remember { mutableStateOf<Map<String, Place>>(emptyMap()) }
     var walkieDrops by remember { mutableStateOf<Map<String, VoiceDrop>>(emptyMap()) }
@@ -449,6 +448,7 @@ fun App(sil: Sil, art: Art) {
         if (countdownOpen) CountdownSheet { countdownOpen = false }
         if (pool3dOpen) Pool3DScreen(who, verified) { pool3dOpen = false }
         if (chaosWorkshopOpen) ChaosWorkshopScreen { chaosWorkshopOpen = false }
+        LaunchedEffect(matches) { AdvisorContext.matches = matches }
         if (hcAdvisorOpen) PersonalAdvisorScreen(matches = matches, who = who, verified = verified) { hcAdvisorOpen = false }
         if (signalRoomOpen) Grow(tapAt[0]) { SignalRoomScreen(me = who) { signalRoomOpen = false } }
         if (wealthOpen) Grow(tapAt[0]) { WealthScreen(matches = matches, me = who) { wealthOpen = false } }

@@ -582,10 +582,10 @@ private fun Para(text: String, ink: Color) {
 // ball resolves it inside that same transaction. The opponent's throw sits in the document until then, so the
 // hiding is done by the screens, which is fine between friends.
 
-private fun Map<String, Any?>.rInt(k: String) = (this[k] as? Number)?.toInt() ?: 0
+internal fun Map<String, Any?>.rInt(k: String) = (this[k] as? Number)?.toInt() ?: 0
 internal fun Map<String, Any?>.rStr(k: String) = this[k] as? String ?: ""
 internal fun Map<String, Any?>.rNames(k: String): List<String> = (this[k] as? List<*>)?.map { it.toString() } ?: emptyList()
-private fun Map<String, Any?>.rTeams() = listOf(rNames("t0"), rNames("t1"))
+internal fun Map<String, Any?>.rTeams() = listOf(rNames("t0"), rNames("t1"))
 
 internal object Rooms {
     fun batter(m: Map<String, Any?>): String { val t = m.rTeams()[m.rInt("batTeam")]; return t[minOf(m.rInt("wkts"), t.size - 1)] }
