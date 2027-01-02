@@ -276,15 +276,23 @@ fun App(sil: Sil, art: Art) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxSize().hazeSource(tabHaze)) {
-                // Only one tab is ever composed. It gets a frame to build before it starts to move.
+                // Directional futuristic tab sweep synced to Theme Studio accent
+                val lastTab = remember { intArrayOf(tab) }
+                val sweepDir = remember(tab) {
+                    val dir = if (tab >= lastTab[0]) 1f else -1f
+                    lastTab[0] = tab
+                    dir
+                }
                 val enter = remember(tab) { Animatable(0f) }
                 LaunchedEffect(tab) {
                     withFrameNanos { }
-                    enter.animateTo(1f, tween(220))
+                    enter.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 420f))
                 }
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    alpha = enter.value.coerceAtLeast(0.01f)
-                    scaleX = 0.97f + 0.03f * enter.value
+                    val v = enter.value.coerceIn(0f, 1f)
+                    alpha = (v * 1.4f).coerceIn(0.01f, 1f)
+                    translationX = sweepDir * (1f - v) * 38f
+                    scaleX = 0.975f + 0.025f * v
                     scaleY = scaleX
                 }) { when (tab) {
                     0 -> HomeScreen(
@@ -447,7 +455,7 @@ fun App(sil: Sil, art: Art) {
         if (themesOpen) ThemeStudioScreen(who, verified) { themesOpen = false }
         if (countdownOpen) CountdownSheet { countdownOpen = false }
         if (pool3dOpen) Pool3DScreen(who, verified) { pool3dOpen = false }
-        if (chaosWorkshopOpen) ChaosWorkshopScreen { chaosWorkshopOpen = false }
+        if (chaosWorkshopOpen) Grow(tapAt[0]) { ChaosWorkshopScreen(me = who) { chaosWorkshopOpen = false } }
         LaunchedEffect(matches) { AdvisorContext.matches = matches }
         if (hcAdvisorOpen) PersonalAdvisorScreen(matches = matches, who = who, verified = verified) { hcAdvisorOpen = false }
         if (signalRoomOpen) Grow(tapAt[0]) { SignalRoomScreen(me = who) { signalRoomOpen = false } }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -122,16 +123,34 @@ fun Contours(
 fun Grow(from: Offset, content: @Composable () -> Unit) {
     val origin = remember { from }
     val a = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { a.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 320f)) }
-    Box(Modifier.fillMaxSize().graphicsLayer {
-        val v = a.value.coerceIn(0f, 1f)
-        transformOrigin = TransformOrigin(origin.x / size.width.coerceAtLeast(1f), origin.y / size.height.coerceAtLeast(1f))
-        scaleX = 0.2f + 0.8f * v
-        scaleY = scaleX
-        alpha = (v * 3f).coerceAtMost(1f)
-        clip = v < 0.99f
-        shape = RoundedCornerShape((48 * (1 - v)).dp)
-    }) { content() }
+    LaunchedEffect(Unit) { a.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 360f)) }
+    val rimColor = Orange
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val v = a.value.coerceIn(0f, 1f)
+                transformOrigin = TransformOrigin(origin.x / size.width.coerceAtLeast(1f), origin.y / size.height.coerceAtLeast(1f))
+                scaleX = 0.22f + 0.78f * v
+                scaleY = scaleX
+                alpha = (v * 3.2f).coerceAtMost(1f)
+                clip = v < 0.99f
+                shape = RoundedCornerShape((42 * (1 - v)).dp)
+            }
+            .drawWithContent {
+                drawContent()
+                val v = a.value.coerceIn(0f, 1f)
+                if (v < 0.96f) {
+                    val fade = (1f - v).coerceIn(0f, 1f)
+                    val corner = (42f * fade).dp.toPx()
+                    drawRoundRect(
+                        color = rimColor.copy(alpha = fade * 0.75f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner, corner),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = (3f * fade).coerceAtLeast(1f)),
+                    )
+                }
+            },
+    ) { content() }
 }
 
 /** The Moon and whatever was above the horizon at 9 pm on the day. */
